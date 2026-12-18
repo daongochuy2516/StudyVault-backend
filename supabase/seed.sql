@@ -1,0 +1,2 @@
+-- Dữ liệu mẫu cho DB local trong CI (supabase db start / db reset). KHÔNG chạy ở prod.
+-- Phase 1 thêm: tài khoản test (admin, member, member_disabled), không gian 4 mức, mã mời.
