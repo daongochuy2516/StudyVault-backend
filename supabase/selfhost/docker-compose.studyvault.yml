@@ -1,0 +1,30 @@
+# Lớp phủ của StudyVault cho docker-compose của Supabase self-host (D-24).
+# Chép vào thư mục supabase-project trên VPS rồi bật: sh run.sh config add studyvault
+# Đổi file này xong: sh run.sh recreate (restart không nạp lại biến môi trường).
+# Cần Docker Compose ≥ 2.24.4 (cú pháp !override).
+
+services:
+  # Chỉ mở cổng trên 127.0.0.1. Docker tự mở cổng xuyên qua ufw, nên không được để 0.0.0.0.
+  # Người ngoài vào API qua Cloudflare Tunnel (cloudflared trỏ tới 127.0.0.1:8000);
+  # Studio và Postgres chỉ vào được qua đường hầm SSH.
+  api-gw:
+    ports: !override
+      - '127.0.0.1:8000:8000/tcp'
+
+  supavisor:
+    ports: !override
+      - '127.0.0.1:${POSTGRES_PORT}:5432'
+      - '127.0.0.1:${POOLER_PROXY_PORT_TRANSACTION}:6543'
+
+  # Cài đặt Auth mà docker-compose gốc chưa nối ra .env (bản cloud chỉnh trong Dashboard).
+  auth:
+    environment:
+      GOTRUE_PASSWORD_MIN_LENGTH: '8'
+      # Bật khi frontend đã gửi token Turnstile (Phase 1). Bật sớm thì đăng nhập ẩn danh hỏng.
+      GOTRUE_SECURITY_CAPTCHA_ENABLED: ${STUDYVAULT_CAPTCHA_ENABLED:-false}
+      GOTRUE_SECURITY_CAPTCHA_PROVIDER: turnstile
+      GOTRUE_SECURITY_CAPTCHA_SECRET: ${TURNSTILE_SECRET_KEY:-}
+      # Mọi request đi qua cloudflared nên địa chỉ nguồn luôn là 127.0.0.1. Giới hạn tốc độ
+      # theo IP (đăng nhập ẩn danh, đăng ký) phải đọc IP thật từ header Cloudflare gắn vào.
+      # Tin được header này vì cổng 8000 chỉ mở trên 127.0.0.1.
+      GOTRUE_RATE_LIMIT_HEADER: CF-Connecting-IP
