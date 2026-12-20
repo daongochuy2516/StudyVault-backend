@@ -1,4 +1,4 @@
--- app_migrations chỉ đọc được trong SQL Editor (role postgres), client thì không.
+-- app_migrations chỉ đọc được bằng role postgres (npm run db, SQL Editor), client thì không.
 begin;
 
 create extension if not exists pgtap with schema extensions;

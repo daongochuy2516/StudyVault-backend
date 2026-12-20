@@ -5,11 +5,58 @@
 
 services:
   # Chỉ mở cổng trên 127.0.0.1. Docker tự mở cổng xuyên qua ufw, nên không được để 0.0.0.0.
-  # Người ngoài vào API qua Cloudflare Tunnel (cloudflared trỏ tới 127.0.0.1:8000);
-  # Studio và Postgres chỉ vào được qua đường hầm SSH.
+  # cloudflared KHÔNG trỏ vào 8000 (api-gw chuẩn hoá "../" rồi định tuyến cả Studio), mà vào edge-gw bên dưới.
+  # 8000 chỉ còn để vào Studio bằng basic auth qua đường hầm SSH (lối dự phòng khi Cloudflare Access hỏng).
   api-gw:
     ports: !override
       - '127.0.0.1:8000:8000/tcp'
+
+  # Cổng vào duy nhất của cloudflared (D-26), cấu hình ở volumes/studyvault/edge-gw/:
+  #   8001 <- stvapi.daongochuy.qzz.io     chỉ cho qua /auth|rest|realtime|storage|functions/v1, /graphql/v1
+  #   8100 <- stvstudio.daongochuy.qzz.io  chỉ Studio; bắt buộc JWT Cloudflare Access của đúng CF_ACCESS_OWNER_EMAIL
+  #                                        (CF_ACCESS_* trong .env), rồi tự gắn basic auth Studio. Thiếu biến = chặn hết.
+  # Giữ image cùng bản với api-gw (docker-compose.yml) khi cập nhật Supabase.
+  edge-gw:
+    container_name: supabase-edge-gw
+    image: envoyproxy/envoy:v1.39.6
+    restart: unless-stopped
+    # Không chạy bằng root, không quyền đặc biệt, hệ thống file chỉ đọc (cấu hình sinh vào /tmp).
+    user: '101:101'
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      api-gw:
+        condition: service_healthy
+    dns_opt:
+      - ndots:1
+    dns_search: .
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          "timeout 1 bash -c '</dev/tcp/127.0.0.1/8001' && timeout 1 bash -c '</dev/tcp/127.0.0.1/8100'",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    ports:
+      - '127.0.0.1:8001:8001/tcp'
+      - '127.0.0.1:8100:8100/tcp'
+    volumes:
+      - ./volumes/studyvault/edge-gw/envoy.template.yaml:/etc/envoy/edge.template.yaml:ro
+      - ./volumes/studyvault/edge-gw/entrypoint.sh:/edge-entrypoint.sh:ro
+    environment:
+      DASHBOARD_USERNAME: ${DASHBOARD_USERNAME}
+      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD}
+      CF_ACCESS_TEAM_DOMAIN: ${CF_ACCESS_TEAM_DOMAIN:-}
+      CF_ACCESS_AUD: ${CF_ACCESS_AUD:-}
+      CF_ACCESS_OWNER_EMAIL: ${CF_ACCESS_OWNER_EMAIL:-}
+    entrypoint: ['/bin/sh', '/edge-entrypoint.sh']
 
   supavisor:
     ports: !override
@@ -26,5 +73,6 @@ services:
       GOTRUE_SECURITY_CAPTCHA_SECRET: ${TURNSTILE_SECRET_KEY:-}
       # Mọi request đi qua cloudflared nên địa chỉ nguồn luôn là 127.0.0.1. Giới hạn tốc độ
       # theo IP (đăng nhập ẩn danh, đăng ký) phải đọc IP thật từ header Cloudflare gắn vào.
-      # Tin được header này vì cổng 8000 chỉ mở trên 127.0.0.1.
+      # Tin được header này vì mọi cổng chỉ mở trên 127.0.0.1, đường duy nhất từ ngoài vào là Cloudflare
+      # (Cloudflare ghi đè CF-Connecting-IP do client tự gửi).
       GOTRUE_RATE_LIMIT_HEADER: CF-Connecting-IP

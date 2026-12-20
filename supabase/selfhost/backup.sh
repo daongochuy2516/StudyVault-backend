@@ -20,8 +20,10 @@ umask 077
 mkdir -p "$BACKUP_DIR"
 
 # supabase_admin là superuser của bản self-host (mật khẩu = POSTGRES_PASSWORD); role postgres
-# không đọc được hết các schema nội bộ.
-docker exec -e PGPASSWORD="$PGPASSWORD" "$DB_CONTAINER" \
+# không đọc được hết các schema nội bộ. Mật khẩu đi qua biến môi trường, không nằm trong tham số
+# dòng lệnh (ps / /proc/<pid>/cmdline đọc được).
+export PGPASSWORD
+docker exec -e PGPASSWORD "$DB_CONTAINER" \
   pg_dump -h 127.0.0.1 -U supabase_admin -d postgres -Fc \
   > "$BACKUP_DIR/db-$STAMP.dump.part"
 mv "$BACKUP_DIR/db-$STAMP.dump.part" "$BACKUP_DIR/db-$STAMP.dump"

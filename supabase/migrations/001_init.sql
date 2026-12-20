@@ -5,7 +5,7 @@
 -- Chạy trước: không có (file đầu tiên).
 -- Chạy lại:   an toàn.
 --
--- Cách chạy: Supabase Dashboard → SQL Editor → dán toàn bộ file → Run. Xem supabase/README.md.
+-- Cách chạy: npm run db -- migrate (cài mới: xem supabase/README.md §2).
 
 -- Extension ---------------------------------------------------------------
 
