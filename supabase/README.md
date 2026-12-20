@@ -4,6 +4,14 @@ Supabase chạy bằng Docker Compose trên VPS riêng, ra Internet qua Cloudfla
 
 Các lệnh dưới đây chạy trên VPS (Ubuntu 24.04, user `ubuntu`) nếu không ghi khác. `<ip>` là IP của VPS.
 
+**Mọi thứ của dự án trên VPS nằm trong `~/workspace/studyvault/`** (quy ước của VPS: mỗi dự án một thư mục trong `~/workspace`, không để gì ở thẳng `~`):
+
+```
+~/workspace/studyvault/
+├─ supabase-project/   bộ Docker Compose đang chạy (.env, volumes/ chứa dữ liệu DB và Storage)
+└─ backup.sh           script sao lưu (cron root)
+```
+
 ```
 Trình duyệt ──HTTPS──▶ Cloudflare ──tunnel──▶ cloudflared (VPS) ──▶ 127.0.0.1:8000 (api-gw) ──▶ auth / rest / storage / functions / realtime
 Máy dev ──ssh -L──▶ 127.0.0.1:8000 trên VPS ──▶ Studio (basic auth)
@@ -23,10 +31,10 @@ systemctl status cloudflared --no-pager         # cloudflared chạy như dịch
 - Cổng nào đã bị chiếm thì dừng việc lại, báo để đổi cổng trong lớp phủ (mục 1.4).
 - cloudflared chạy trong Docker chứ không phải dịch vụ của máy thì `127.0.0.1` ở mục 1.6 không trỏ tới VPS. Lúc đó chạy cloudflared với `--network host`.
 
-Chưa có Docker thì cài bằng script chính thức rồi đăng xuất, đăng nhập lại:
+Chưa có Docker thì cài bằng script chính thức. Có sẵn Docker rồi vẫn phải thêm `ubuntu` vào nhóm `docker` (báo `permission denied ... docker.sock` là thiếu bước này), rồi đăng xuất, đăng nhập lại:
 
 ```bash
-curl -fsSL https://get.docker.com | sudo sh
+curl -fsSL https://get.docker.com | sudo sh   # bỏ qua nếu đã có Docker
 sudo usermod -aG docker ubuntu
 ```
 
@@ -35,10 +43,11 @@ sudo usermod -aG docker ubuntu
 Ghim theo tag phát hành. Lần đầu cài là `self-hosted/v0.8.6`; nâng cấp xem mục 7.
 
 ```bash
-cd ~
-git clone --depth 1 --branch self-hosted/v0.8.6 https://github.com/supabase/supabase
+mkdir -p ~/workspace/studyvault && cd ~/workspace/studyvault
+git clone --depth 1 --branch self-hosted/v0.8.6 https://github.com/supabase/supabase /tmp/supabase-src
 mkdir supabase-project
-cp -rf supabase/docker/. supabase-project
+cp -rf /tmp/supabase-src/docker/. supabase-project
+rm -rf /tmp/supabase-src            # chỉ cần thư mục docker/; update.sh tự tải bản mới khi nâng cấp
 cd supabase-project
 cp .env.example .env
 printf 'ref=self-hosted/v0.8.6\n' > .supabase-version
@@ -53,7 +62,7 @@ sh utils/generate-keys.sh --update-env
 sh utils/add-new-auth-keys.sh --update-env
 ```
 
-Mở `nano .env`. **Mọi giá trị mặc định đều phải đổi trước lần chạy đầu.** Biến nào hai script trên chưa đổi thì tự sinh:
+Mở `nano .env`. **Mọi giá trị mặc định đều phải đổi trước lần chạy đầu.** Ở `self-hosted/v0.8.6`, `generate-keys.sh` đã sinh đủ các biến dưới đây (kể cả `POSTGRES_PASSWORD`, `DASHBOARD_PASSWORD`); bản khác thì kiểm lại, biến nào còn giá trị mẫu thì tự sinh:
 
 | Biến | Sinh bằng |
 | --- | --- |
@@ -89,7 +98,7 @@ TURNSTILE_SECRET_KEY=
 
 ### 1.4 Bật lớp phủ StudyVault
 
-Chép [`selfhost/docker-compose.studyvault.yml`](selfhost/docker-compose.studyvault.yml) vào `~/supabase-project/` (dán bằng `nano` hoặc `scp` từ máy dev), rồi:
+Chép [`selfhost/docker-compose.studyvault.yml`](selfhost/docker-compose.studyvault.yml) vào `~/workspace/studyvault/supabase-project/` (dán bằng `nano` hoặc `scp` từ máy dev), rồi:
 
 ```bash
 sh run.sh config add studyvault
@@ -111,7 +120,7 @@ docker compose ps                               # mọi dịch vụ "Up ... (hea
 sudo ss -tlnp | grep -E ':(8000|5432|6543)\b'   # cả ba phải là 127.0.0.1, không phải 0.0.0.0 / [::]
 ```
 
-Lưu bí mật vào trình quản lý mật khẩu: `sh run.sh secrets` (mật khẩu Postgres, mật khẩu Studio, publishable key, secret key).
+Lưu bí mật vào trình quản lý mật khẩu: `sh run.sh secrets` (trong `~/workspace/studyvault/supabase-project`) (mật khẩu Postgres, mật khẩu Studio, publishable key, secret key).
 
 ### 1.6 Cloudflare Tunnel
 
@@ -155,14 +164,14 @@ Kiểm tra extension một lần (SQL Editor): `select name, default_version fro
 
 ### 1.8 Sao lưu tự động
 
-Chép [`selfhost/backup.sh`](selfhost/backup.sh) vào `/home/ubuntu/backup.sh`, rồi:
+Chép [`selfhost/backup.sh`](selfhost/backup.sh) vào `~/workspace/studyvault/backup.sh`, rồi:
 
 ```bash
-chmod +x ~/backup.sh
-sudo PROJECT_DIR=/home/ubuntu/supabase-project ~/backup.sh   # chạy thử, phải in "Đã sao lưu"
+chmod +x ~/workspace/studyvault/backup.sh
+sudo /home/ubuntu/workspace/studyvault/backup.sh   # chạy thử, phải in "Đã sao lưu"
 sudo crontab -e
 # thêm dòng:
-15 3 * * * PROJECT_DIR=/home/ubuntu/supabase-project /home/ubuntu/backup.sh >> /var/log/studyvault-backup.log 2>&1
+15 3 * * * PROJECT_DIR=/home/ubuntu/workspace/studyvault/supabase-project /home/ubuntu/workspace/studyvault/backup.sh >> /var/log/studyvault-backup.log 2>&1
 ```
 
 Bản sao lưu nằm ở `/var/backups/studyvault`, giữ 14 ngày. Nó nằm trên chính VPS, nên thỉnh thoảng phải chép ra ngoài: `scp -r ubuntu@<ip>:/var/backups/studyvault .` (cần `sudo chown` thư mục hoặc chép bằng root).
@@ -207,7 +216,7 @@ SMTP: để giá trị giả mặc định. Xác nhận email đã tắt, nên M
 
 ## 4. Edge Functions và admin đầu tiên
 
-Có từ Phase 1 (`admin-users`, cách phong admin đầu tiên). Function nằm ở `~/supabase-project/volumes/functions/<tên>/index.ts`. Chép mã vào đó rồi chạy `sh run.sh restart functions`; đổi biến môi trường thì dùng `recreate functions`. Phần chi tiết sẽ viết khi làm Phase 1.
+Có từ Phase 1 (`admin-users`, cách phong admin đầu tiên). Function nằm ở `~/workspace/studyvault/supabase-project/volumes/functions/<tên>/index.ts`. Chép mã vào đó rồi chạy `sh run.sh restart functions`; đổi biến môi trường thì dùng `recreate functions`. Phần chi tiết sẽ viết khi làm Phase 1.
 
 ## 5. Biến môi trường
 
@@ -225,16 +234,16 @@ Máy dev: chép `.env.example` thành `.env.local` ở thư mục gốc rồi đ
 
 ## 6. Dành cho người phát triển
 
-- Sinh kiểu TypeScript sau khi chạy migration: đặt `SUPABASE_SSH=ubuntu@<ip>` trong `.env.local` (máy dev phải SSH được vào VPS bằng khoá), rồi `npm run gen:types`. Script SSH vào VPS và gọi trình sinh kiểu của container `supabase-meta`, nên máy dev không cần Docker.
+- Sinh kiểu TypeScript sau khi chạy migration: đặt `SUPABASE_SSH=ubuntu@<ip>` trong `.env.local` (máy dev phải SSH được vào VPS bằng khoá; khoá không nằm ở `~/.ssh` thì thêm `SUPABASE_SSH_KEY=<đường dẫn khoá>`), rồi `npm run gen:types`. VPS hiện chỉ SSH được qua Tailscale, nên máy dev phải bật Tailscale. Script SSH vào VPS và gọi trình sinh kiểu của container `supabase-meta`, nên máy dev không cần Docker.
 - Test pgTAP (`supabase/tests/`) chạy trong CI trên Supabase local dựng từ chính các file `migrations/`. Máy có Docker thì chạy được tại chỗ: `npx supabase db start` rồi `npm run test:db`.
 
 ## 7. Vận hành
 
-| Việc | Lệnh (trong `~/supabase-project`) |
+| Việc | Lệnh (trong `~/workspace/studyvault/supabase-project`) |
 | --- | --- |
 | Xem trạng thái / log | `docker compose ps`, `sh run.sh logs auth` (hoặc `rest`, `storage`, `functions`, `db`) |
 | Khởi động lại | `sh run.sh restart`; đổi `.env` thì `sh run.sh recreate` |
-| Nâng cấp Supabase | Sao lưu trước (`sudo ~/backup.sh`), rồi `sh update.sh --dry-run` → `sh update.sh` → `sh run.sh pull` → `sh run.sh recreate`. `update.sh` chỉ sao lưu file cấu hình, không sao lưu dữ liệu |
+| Nâng cấp Supabase | Sao lưu trước (`sudo /home/ubuntu/workspace/studyvault/backup.sh`), rồi `sh update.sh --dry-run` → `sh update.sh` → `sh run.sh pull` → `sh run.sh recreate`. `update.sh` chỉ sao lưu file cấu hình, không sao lưu dữ liệu |
 | Khôi phục database | `docker exec -i -e PGPASSWORD=<POSTGRES_PASSWORD> supabase-db pg_restore -h 127.0.0.1 -U supabase_admin -d postgres --clean --if-exists < db-....dump`. **Chưa thử**: phải thử một lần trên máy khác trước MVP |
 | Khôi phục Storage | Dừng (`sh run.sh stop`), giải nén `storage-....tgz` vào `volumes/`, rồi chạy lại |
 | Đổi mật khẩu Postgres | `sh utils/db-passwd.sh` rồi `sh run.sh recreate` |

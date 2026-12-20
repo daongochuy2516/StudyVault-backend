@@ -1,10 +1,10 @@
 #!/bin/sh
 # Sao lưu database và Storage của Supabase self-host (D-24). Chạy bằng root từ cron, ví dụ:
-#   15 3 * * * PROJECT_DIR=/home/ubuntu/supabase-project /home/ubuntu/backup.sh >> /var/log/studyvault-backup.log 2>&1
+#   15 3 * * * PROJECT_DIR=/home/ubuntu/workspace/studyvault/supabase-project /home/ubuntu/workspace/studyvault/backup.sh >> /var/log/studyvault-backup.log 2>&1
 # Bản sao lưu nằm cùng VPS: hỏng VPS là mất cả bản sao. Chép định kỳ ra ngoài (máy cá nhân, R2, Drive).
 set -eu
 
-PROJECT_DIR="${PROJECT_DIR:-/home/ubuntu/supabase-project}"
+PROJECT_DIR="${PROJECT_DIR:-/home/ubuntu/workspace/studyvault/supabase-project}"
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/studyvault}"
 KEEP_DAYS="${KEEP_DAYS:-14}"
 DB_CONTAINER="${DB_CONTAINER:-supabase-db}"
