@@ -314,7 +314,7 @@ select ok((select bool_and(p.prosecdef and 'search_path=""' = any (p.proconfig))
                            'public.check_embedded_answers(uuid, jsonb)'::regprocedure)),
   'RPC mới là security definer, search_path = ''''');
 select is((select provolatile::text from pg_proc where oid = 'public.get_quiz(uuid)'::regprocedure),
-  'v', 'get_quiz đổi sang volatile (ghi ops_touch)');
+  's', 'get_quiz về lại stable (026 bỏ ops_touch)');
 select is((select provolatile::text from pg_proc
            where oid = 'public.get_exam_review(uuid, text)'::regprocedure),
   'v', 'get_exam_review volatile: PostgREST chỉ nhận POST, bí mật khách không lên URL');
@@ -385,23 +385,49 @@ select is(tests.q(format('select public.get_quiz(%L)', tests.id('qe'))) #> '{que
 select ok(not jsonb_path_exists(tests.q(format('select public.get_quiz(%L)', tests.id('qe'))),
                                 '$.questions[*] ? (@.answer != null || @.explanation_md != null)'),
   'get_quiz quiz kín, người học: không câu nào có đáp án / giải thích');
+-- 026 (bước 2): quiz cho luyện tập cũng không còn đáp án qua get_quiz / export_quiz.
 select is(tests.q(format('select public.get_quiz(%L)', tests.id('qb'))) #> '{questions,0,answer}',
-  '"a"'::jsonb, 'get_quiz quiz cho luyện tập: vẫn có đáp án (bước 1)');
+  'null'::jsonb, 'get_quiz quiz cho luyện tập, người học: answer null (026)');
+select ok(not jsonb_path_exists(tests.q(format('select public.get_quiz(%L)', tests.id('qb'))),
+                                '$.questions[*] ? (@.answer != null || @.explanation_md != null)'),
+  'get_quiz quiz cho luyện tập, người học: không câu nào có đáp án / giải thích (026)');
+select is(tests.q(format('select public.get_quiz(%L)', tests.id('qp'))) #> '{questions,0,answer}',
+  'null'::jsonb, 'get_quiz quiz chỉ luyện tập, người học: answer null (026)');
+select is(jsonb_array_length(tests.q(format('select public.get_quiz(%L)', tests.id('qb'))) -> 'questions'),
+  2, 'get_quiz người học vẫn nhận đủ câu (đề + phương án)');
 select is(tests.e(tests.q(format('select public.export_quiz(%L)', tests.id('qe')))),
   'forbidden:secret_quiz', 'export_quiz quiz kín, người học → forbidden secret_quiz');
 select is(tests.q(format('select public.export_quiz(%L)', tests.id('qe'))) ->> 'state', '42501',
   'export_quiz quiz kín: SQLSTATE 42501');
-select is(tests.q(format('select public.export_quiz(%L)', tests.id('qb'))) ->> 'format',
-  'studyvault.quiz', 'export_quiz quiz cho luyện tập: vẫn được');
+select is(tests.e(tests.q(format('select public.export_quiz(%L)', tests.id('qb')))),
+  'forbidden', 'export_quiz quiz cho luyện tập, người học → forbidden (026)');
+select is(tests.q(format('select public.export_quiz(%L)', tests.id('qp'))) ->> 'state', '42501',
+  'export_quiz quiz chỉ luyện tập, người học: SQLSTATE 42501 (026)');
 reset role;
-select ok(exists (select 1 from public.ops_status where key = 'legacy.get_quiz.viewer'),
-  'get_quiz của người không sửa được ghi ops_touch legacy.get_quiz.viewer');
+select tests.login('visitor');
+select is(tests.q(format('select public.get_quiz(%L)', tests.id('qb'))) #> '{questions,0,answer}',
+  'null'::jsonb, 'get_quiz khách: answer null (026)');
+select is(tests.e(tests.q(format('select public.export_quiz(%L)', tests.id('qb')))),
+  'forbidden', 'export_quiz khách → forbidden (026)');
+reset role;
+-- 026 bỏ ops_touch: gọi get_quiz không ghi gì (bộ đếm cũ, nếu có, giữ nguyên).
+create temp table tests_touch as
+  select (select o.value from public.ops_status o where o.key = 'legacy.get_quiz.viewer') as v;
+select tests.login('member');
+select tests.q(format('select public.get_quiz(%L)', tests.id('qb')));
+reset role;
+select is((select o.value from public.ops_status o where o.key = 'legacy.get_quiz.viewer'),
+  (select v from tests_touch), 'get_quiz không còn ghi ops_touch legacy.get_quiz.viewer (026)');
 
 select tests.login('owner');
 select is(tests.q(format('select public.get_quiz(%L)', tests.id('qe'))) #> '{questions,0,answer}',
   '"b"'::jsonb, 'get_quiz quiz kín, người sửa được: đủ đáp án');
 select is(tests.q(format('select public.export_quiz(%L)', tests.id('qe'))) #> '{sections,0,questions,0,answer}',
   '"B"'::jsonb, 'export_quiz quiz kín, người sửa được: đủ');
+select is(tests.q(format('select public.get_quiz(%L)', tests.id('qb'))) #> '{questions,0,answer}',
+  '"a"'::jsonb, 'get_quiz quiz cho luyện tập, người sửa được: đủ đáp án (026 giữ nguyên)');
+select is(tests.q(format('select public.export_quiz(%L)', tests.id('qb'))) ->> 'format',
+  'studyvault.quiz', 'export_quiz quiz cho luyện tập, người sửa được: được (026 giữ nguyên)');
 reset role;
 
 -- get_quiz_content ---------------------------------------------------------------------------
@@ -950,9 +976,14 @@ select is(tests.e(tests.call('submit_attempt', jsonb_build_object('quiz_id', tes
 select is(tests.call('submit_attempt', jsonb_build_object('quiz_id', tests.id('qe'),
             'client_id', gen_random_uuid(), 'mode', 'exam', 'answers', '[]'::jsonb)) ->> 'state',
   '42501', 'Từ chối bằng SQLSTATE 42501 (outbox cũ bỏ, không kẹt)');
+-- 026 (bước 2): thi của người không sửa được chỉ qua submit_exam, trên mọi quiz.
 select is(tests.e(tests.call('submit_attempt', jsonb_build_object('quiz_id', tests.id('qp'),
             'client_id', gen_random_uuid(), 'mode', 'exam', 'answers', '[]'::jsonb))),
-  'forbidden:mode_not_allowed:exam', 'submit_attempt thi trên quiz chỉ luyện tập → forbidden');
+  'forbidden:exam_server_only', 'submit_attempt thi trên quiz chỉ luyện tập → forbidden exam_server_only (026)');
+select is(tests.e(tests.call('submit_attempt', jsonb_build_object('quiz_id', tests.id('qb'),
+            'client_id', gen_random_uuid(), 'mode', 'exam',
+            'answers', jsonb_build_array(jsonb_build_object('q', tests.id('b1'), 'c', 'a'))))),
+  'forbidden:exam_server_only', 'submit_attempt thi trên quiz cho cả hai → forbidden exam_server_only (026)');
 select ok(not tests.call('submit_attempt', jsonb_build_object('quiz_id', tests.id('qp'),
             'client_id', gen_random_uuid(), 'mode', 'practice',
             'answers', jsonb_build_array(jsonb_build_object('q', tests.id('p1'), 'c', 'a')))) ? 'error',
@@ -963,6 +994,10 @@ select is(tests.call('submit_attempt', jsonb_build_object('quiz_id', tests.id('q
             'client_id', gen_random_uuid(), 'mode', 'practice',
             'answers', jsonb_build_array(jsonb_build_object('q', tests.id('e1'), 'c', 'a')))) -> 'correct',
   '0'::jsonb, 'Người sửa được bỏ qua chế độ (chấm như thường)');
+select is(tests.call('submit_attempt', jsonb_build_object('quiz_id', tests.id('qb'),
+            'client_id', gen_random_uuid(), 'mode', 'exam',
+            'answers', jsonb_build_array(jsonb_build_object('q', tests.id('b1'), 'c', 'a')))) -> 'correct',
+  '1'::jsonb, 'Người sửa được: thi qua submit_attempt vẫn được (026 giữ nguyên)');
 reset role;
 select is((select count(*)::int from public.question_stats
            where user_id = tests.uid('owner') and quiz_id = tests.id('qe')), 0,

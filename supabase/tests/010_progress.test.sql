@@ -116,7 +116,7 @@ select n from unnest(array[
   'sp_pub', 'sp_priv', 'sp_pwl',
   'Q', 'Q2', 'D', 'P', 'W', 'L', 'K', 'BIG',
   'q1', 'q2', 'q3', 'q4', 'q5', 'q6', 'q7', 'q8', 'q9',
-  'c1', 'c2', 'c3', 'c4', 'cb', 'cd', 'cx',
+  'c1', 'c2', 'c3', 'c4', 'cb', 'cd', 'cm', 'cx',
   'e1', 'e2', 'e3', 'e4', 'e5', 'e6', 'e7', 'big', 'r1', 'r2']) as n;
 
 create function tests.id(p_name text) returns uuid language sql stable as $$
@@ -386,7 +386,7 @@ select is((select count(*)::int from public.attempts where client_id = tests.id(
 select tests.login('a');
 -- Client gửi điểm giả và ok giả: bị bỏ qua. Câu lạ và câu của quiz khác: bỏ qua.
 insert into tests.res values ('c1', tests.submit(
-  tests.pl('Q', 'c1', 'exam', true,
+  tests.pl('Q', 'c1', 'practice', true,
            tests.ans('q1', '"b"') || '{"ok": true}'::jsonb,
            tests.ans('q2', '["c","a"]'),
            tests.ans('q3', 'null') || '{"f": true}'::jsonb,
@@ -398,7 +398,7 @@ reset role;
 
 select is((select v - 'attempt_id' - 'results' from tests.res where name = 'c1'),
   '{"final": true, "replayed": false, "correct": 2, "wrong": 1, "blank": 1, "total": 4, "score_pct": 50}'::jsonb,
-  'Thi: server tự chấm (2 đúng, 1 sai, 1 trống / 4), bỏ qua điểm client gửi');
+  'Nộp: server tự chấm (2 đúng, 1 sai, 1 trống / 4), bỏ qua điểm client gửi');
 select is(jsonb_array_length((select v -> 'results' from tests.res where name = 'c1')), 4,
   'results chỉ gồm câu thuộc quiz');
 select ok((select v -> 'results' from tests.res where name = 'c1')
@@ -408,7 +408,7 @@ select ok((select v -> 'results' from tests.res where name = 'c1')
   'results: q1 sai (ok giả bị bỏ qua), q3 trống, q4 đúng nhờ chuẩn hoá');
 select is((select (v ->> 'attempt_id')::uuid from tests.res where name = 'c1'),
   (tests.attempt('c1') ->> 'id')::uuid, 'attempt_id là id dòng attempts');
-select ok(tests.attempt('c1') ->> 'finished_at' is not null, 'Lượt thi có finished_at');
+select ok(tests.attempt('c1') ->> 'finished_at' is not null, 'Lượt đã nộp có finished_at');
 select is(tests.attempt('c1') ->> 'user_id', tests.uid('a')::text, 'Lượt ghi đúng người gọi');
 select is((tests.attempt('c1') ->> 'total')::int, 4, 'attempts.total = 4');
 select is((tests.attempt('c1') ->> 'duration_s')::int, 60, 'attempts.duration_s theo payload');
@@ -434,7 +434,7 @@ select tests.login('a');
 select is(tests.call(format('select public.my_wrong_questions(%L)', tests.id('Q'))),
   jsonb_build_array(tests.id('q1')), 'my_wrong_questions = [q1]');
 insert into tests.res values ('c2', tests.submit(
-  tests.pl('Q', 'c2', 'exam', true, tests.ans('q1', '"a"'), tests.ans('q2', '["a","c"]'),
+  tests.pl('Q', 'c2', 'practice', true, tests.ans('q1', '"a"'), tests.ans('q2', '["a","c"]'),
            tests.ans('q3', '"b"'), tests.ans('q4', '"Hồ Chí Minh"'))));
 select is((select (v ->> 'score_pct')::int from tests.res where name = 'c2'), 100, 'Lượt 2: 100%');
 select is(tests.call(format('select public.my_wrong_questions(%L)', tests.id('Q'))), '[]'::jsonb,
@@ -481,9 +481,18 @@ insert into tests.res values ('c3r', tests.submit(
            tests.ans('q3', '"b"'), tests.ans('q4', '"x"'))));
 select is(tests.submit_err(tests.pl('Q2', 'c3', 'practice', true, tests.ans('q5', '"a"'))),
   'invalid_input:client_id', 'Cùng client_id với quiz khác: invalid_input');
+-- 026 (bước 2): thi của người không sửa được chỉ qua submit_exam, từ chối trước cả kiểm client_id.
 select is(tests.submit_err(tests.pl('Q', 'c3', 'exam', true, tests.ans('q1', '"a"'))),
+  'forbidden:exam_server_only', 'Thi qua submit_attempt (người học, quiz cho thi): exam_server_only');
+reset role;
+-- Cùng client_id với chế độ khác: dòng thi có sẵn (ghi thẳng, như lượt thi cũ trước 026).
+insert into public.attempts (user_id, quiz_id, client_id, mode)
+values (tests.uid('a'), tests.id('Q'), tests.id('cm'), 'exam');
+select tests.login('a');
+select is(tests.submit_err(tests.pl('Q', 'cm', 'practice', true, tests.ans('q1', '"a"'))),
   'invalid_input:client_id', 'Cùng client_id với chế độ khác: invalid_input');
 reset role;
+delete from public.attempts where client_id = tests.id('cm');
 
 select is((select v - 'attempt_id' - 'results' from tests.res where name = 'c3f'),
   '{"final": true, "replayed": false, "correct": 1, "wrong": 2, "blank": 1, "total": 4, "score_pct": 25}'::jsonb,
@@ -531,6 +540,17 @@ select is((tests.attempt('cd') ->> 'started_at')::timestamptz, now() - interval 
   'started_at quá cũ bị kẹp về now() - 7 ngày');
 select is((tests.attempt('cd') ->> 'duration_s')::int, 604800,
   'duration_s mặc định = now() - started_at, tối đa 7 ngày');
+-- 026 (bước 2): người sửa được vẫn ghi lượt thi qua submit_attempt; dòng và tóm tắt đúng chế độ.
+select is(tests.attempt('cd') ->> 'mode', 'exam', 'Lượt thi của người sửa được ghi với mode exam');
+select ok(tests.attempt('cd') ->> 'finished_at' is not null, 'Lượt thi của người sửa được đã nộp');
+select tests.login('admin');
+insert into tests.res values ('cd_sum', tests.call(format('select public.my_quiz_summary(%L)', tests.id('D'))));
+reset role;
+select is((select jsonb_build_object('attempts', v -> 'attempts', 'best', v -> 'best_score_pct',
+                                     'mode', v #> '{last,mode}', 'pct', v #> '{last,score_pct}')
+           from tests.res where name = 'cd_sum'),
+  '{"attempts": 1, "best": 100, "mode": "exam", "pct": 100}'::jsonb,
+  'my_quiz_summary của người sửa được tính lượt thi qua submit_attempt');
 
 -- Giới hạn và dạng payload --------------------------------------------------------------------
 
@@ -589,34 +609,34 @@ reset role;
 
 select tests.login('c');
 insert into tests.res values ('e1', tests.submit(
-  jsonb_set(tests.pl('Q2', 'e1', 'exam', true, tests.ans('q5', '"a"')), '{duration_s}', '604801'))),
+  jsonb_set(tests.pl('Q2', 'e1', 'practice', true, tests.ans('q5', '"a"')), '{duration_s}', '604801'))),
   ('e2', tests.submit(
-  jsonb_set(tests.pl('Q2', 'e2', 'exam', true, tests.ans('q5', '"a"')), '{duration_s}', '-5')));
+  jsonb_set(tests.pl('Q2', 'e2', 'practice', true, tests.ans('q5', '"a"')), '{duration_s}', '-5')));
 reset role;
 select is((tests.attempt('e1') ->> 'duration_s')::int, 604800,
   'duration_s quá 7 ngày: kẹp về 604800, không từ chối (tab để mở lâu vẫn ghi được)');
 select is((tests.attempt('e2') ->> 'duration_s')::int, 0, 'duration_s âm: kẹp về 0');
 
 select tests.login('c');
--- Thi gửi hai phần cùng client_id: phần đầu final = false, phần cuối final = true.
+-- Lượt gửi hai phần cùng client_id: phần đầu final = false, phần cuối final = true.
 insert into tests.res values ('e3a', tests.submit(
-  tests.pl('Q2', 'e3', 'exam', false, tests.ans('q5', '"a"'))));
+  tests.pl('Q2', 'e3', 'practice', false, tests.ans('q5', '"a"'))));
 insert into tests.res values ('e3b', tests.submit(
-  tests.pl('Q2', 'e3', 'exam', true, tests.ans('q9', '"a"'))));
+  tests.pl('Q2', 'e3', 'practice', true, tests.ans('q9', '"a"'))));
 reset role;
 select is((select v -> 'final' from tests.res where name = 'e3a'), 'false'::jsonb,
-  'Thi gửi phần đầu (final = false): chưa nộp');
+  'Gửi phần đầu (final = false): chưa nộp');
 select is((select v - 'attempt_id' - 'results' from tests.res where name = 'e3b'),
   '{"final": true, "replayed": false, "correct": 1, "wrong": 1, "blank": 0, "total": 2, "score_pct": 50}'::jsonb,
-  'Thi gửi phần cuối: gộp cả hai phần rồi chấm (1 đúng, 1 sai / 2)');
+  'Gửi phần cuối: gộp cả hai phần rồi chấm (1 đúng, 1 sai / 2)');
 select is((select count(*)::int from public.attempts where client_id = tests.id('e3')), 1,
   'Lượt chia hai phần vẫn một dòng attempts');
 
 select tests.login('c');
 insert into tests.res values ('e4', tests.submit(
-  jsonb_set(tests.pl('Q2', 'e4', 'exam', true, tests.ans('q5', '"a"')), '{answers}', '[]')));
+  jsonb_set(tests.pl('Q2', 'e4', 'practice', true, tests.ans('q5', '"a"')), '{answers}', '[]')));
 insert into tests.res values ('e5', tests.submit(
-  tests.pl('Q2', 'e5', 'exam', true, tests.ans('q1', '"a"'))));
+  tests.pl('Q2', 'e5', 'practice', true, tests.ans('q1', '"a"'))));
 insert into tests.res values ('sum_c', tests.call(format('select public.my_quiz_summary(%L)', tests.id('Q2'))));
 reset role;
 select is((select v - 'attempt_id' - 'results' from tests.res where name = 'e4'),
@@ -633,11 +653,11 @@ select ok((select (v #>> '{last,total}')::int from tests.res where name = 'sum_c
 select tests.login('c');
 -- Quiz 2001 câu: 1000 + 1000 câu được, phần thứ ba làm lượt vượt 2000 câu thì từ chối cả phần.
 insert into tests.res values ('big1', tests.submit(jsonb_set(
-  tests.pl('BIG', 'big', 'exam', false, tests.ans('q5', '"a"')), '{answers}', tests.big_answers(1, 1000))));
+  tests.pl('BIG', 'big', 'practice', false, tests.ans('q5', '"a"')), '{answers}', tests.big_answers(1, 1000))));
 insert into tests.res values ('big2', tests.submit(jsonb_set(
-  tests.pl('BIG', 'big', 'exam', false, tests.ans('q5', '"a"')), '{answers}', tests.big_answers(1001, 1000))));
+  tests.pl('BIG', 'big', 'practice', false, tests.ans('q5', '"a"')), '{answers}', tests.big_answers(1001, 1000))));
 select is(tests.submit_err(jsonb_set(
-  tests.pl('BIG', 'big', 'exam', true, tests.ans('q5', '"a"')), '{answers}', tests.big_answers(2001, 1))),
+  tests.pl('BIG', 'big', 'practice', true, tests.ans('q5', '"a"')), '{answers}', tests.big_answers(2001, 1))),
   'too_large:answers', 'Lượt gộp quá 2000 câu: too_large');
 reset role;
 select is((select (v ->> 'total')::int from tests.res where name = 'big2'), 2000,
@@ -678,7 +698,7 @@ from generate_series(1, 29);
 insert into public.attempts (user_id, quiz_id, client_id, mode)
 values (tests.uid('r'), tests.id('Q2'), tests.id('r1'), 'practice');
 select tests.login('r');
-select is(tests.submit_err(tests.pl('Q2', 'r2', 'exam', true, tests.ans('q5', '"a"'))),
+select is(tests.submit_err(tests.pl('Q2', 'r2', 'practice', true, tests.ans('q5', '"a"'))),
   'rate_limited:attempts', 'Lượt mới thứ 31 trong một phút: rate_limited');
 insert into tests.res values ('r1', tests.submit(
   tests.pl('Q2', 'r1', 'practice', true, tests.ans('q5', '"a"'))));
@@ -709,7 +729,7 @@ select ok(not has_function_privilege('authenticated', 'public.cleanup_progress_d
 
 select tests.login('b');
 insert into tests.res values ('cb', tests.submit(
-  tests.pl('Q', 'cb', 'exam', true, tests.ans('q1', '"b"'))));
+  tests.pl('Q', 'cb', 'practice', true, tests.ans('q1', '"b"'))));
 select is((select (v ->> 'score_pct')::int from tests.res where name = 'cb'), 0, 'B: 0%');
 select ok(tests.call(format($$ select public.save_lesson_progress(%L, '{"ratio":0.2}') $$, tests.id('L')))
             ? 'item_id', 'B lưu vị trí đọc');

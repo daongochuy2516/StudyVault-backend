@@ -282,8 +282,11 @@ create function tests.expect(p_who text, p_quiz text) returns text language sql 
       or p_quiz = 'pub'
       or (p_quiz = 'pw' and p_who in ('anon_unlocked', 'member'))
       or (p_quiz = 'mem' and p_who = 'member')
-    then format('get=ok export=ok questions=3 quizzes=1 sections=2 rows=3 flags=%s', (p_who = 'admin')::text)
-    else 'get=not_found export=not_found questions=0 quizzes=0 sections=0 rows=0 flags=false'
+    -- 026: chỉ người sửa được (admin) nhận đáp án qua get_quiz và export được.
+    then format('get=ok export=%s questions=3 answers=%s quizzes=1 sections=2 rows=3 flags=%s',
+                case when p_who = 'admin' then 'ok' else 'forbidden' end,
+                case when p_who = 'admin' then 3 else 0 end, (p_who = 'admin')::text)
+    else 'get=not_found export=not_found questions=0 answers=0 quizzes=0 sections=0 rows=0 flags=false'
   end;
 $$;
 
@@ -303,9 +306,12 @@ begin
   exception when others then
     v_export := sqlerrm;
   end;
-  return format('get=%s export=%s questions=%s quizzes=%s sections=%s rows=%s flags=%s',
+  return format('get=%s export=%s questions=%s answers=%s quizzes=%s sections=%s rows=%s flags=%s',
     v_get, v_export,
     coalesce(jsonb_array_length(v -> 'questions'), 0),
+    (select count(*) from jsonb_array_elements(coalesce(v -> 'questions', '[]'::jsonb)) as e(q)
+     where coalesce(e.q -> 'answer', 'null'::jsonb) <> 'null'::jsonb
+        or coalesce(e.q -> 'explanation_md', 'null'::jsonb) <> 'null'::jsonb),
     (select count(*) from public.quizzes q where q.item_id = p_quiz),
     (select count(*) from public.quiz_sections s where s.quiz_id = p_quiz),
     (select count(x.id) from public.questions x where x.quiz_id = p_quiz),
@@ -460,8 +466,8 @@ select throws_ok($$ select public.save_question('{}'::jsonb) $$, '42501', null,
   'Khách không gọi được save_question');
 select throws_ok(format($$ select public.import_quiz(%L, '{}'::jsonb, 'append') $$, tests.quiz('pub')),
   '42501', null, 'Khách không gọi được import_quiz');
-select ok(tests.try_json(format('select public.export_quiz(%L)', tests.quiz('pub'))) ? 'sections',
-  'Khách export được quiz công khai');
+select is(tests.try_json(format('select public.export_quiz(%L)', tests.quiz('pub'))) ->> 'error', 'forbidden',
+  'Khách không export được quiz công khai (026: bản xuất có đáp án, chỉ người sửa được)');
 reset role;
 
 select ok(has_function_privilege('anon', 'public.get_quiz(uuid)', 'execute'), 'anon gọi được get_quiz');
@@ -878,6 +884,11 @@ select is(tests.import('exp', '{"title": null, "language": "vi", "sections": [{"
 reset role;
 
 select tests.login('member');
+select is(tests.try_json(format('select public.export_quiz(%L)', tests.quiz('exp'))),
+  '{"error":"forbidden","detail":""}'::jsonb, 'export: người không sửa được → forbidden (026)');
+reset role;
+
+select tests.login('admin');
 select is(tests.try_json(format('select public.export_quiz(%L)', tests.quiz('exp'))) - 'sections',
   '{"format":"studyvault.quiz","version":1,"title":"Quiz exp","language":"vi"}'::jsonb, 'export: trường gốc');
 select is((tests.try_json(format('select public.export_quiz(%L)', tests.quiz('exp'))) #> '{sections,0}') - 'questions',

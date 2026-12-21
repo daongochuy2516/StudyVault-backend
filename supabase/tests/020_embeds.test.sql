@@ -1,6 +1,7 @@
 -- P6-16: câu hỏi nhúng trong bài học (020_embeds, D-46). get_embedded_questions chỉ trả câu của quiz
 -- cùng không gian với bài học, quiz phải xem được và không nằm trong thùng rác; bài học không xem
--- được → not_found; quá 50 tham chiếu / sai dạng → invalid_input; trả kèm đáp án như get_quiz.
+-- được → not_found; quá 50 tham chiếu / sai dạng → invalid_input. Từ 026 (batch E bước 2) không bao
+-- giờ trả đáp án / lời giải (answer / explanation_md null với mọi người; chấm bằng check_embedded_answers).
 -- Đặc tả: docs/project/baseline/07-content-formats.md §2.7; 12-decisions.md D-46.
 begin;
 
@@ -175,16 +176,18 @@ select is(tests.embed('la', '[{"item":"qa","section":"p1","number":12}]') -> 0,
     'stem_md', 'Câu 12 của A',
     'options', '[{"id":"a","md":"Một"},{"id":"b","md":"Hai"}]'::jsonb,
     'lock_options', true,
-    'answer', 'b',
-    'explanation_md', 'Vì **hai**.',
+    'answer', null,
+    'explanation_md', null,
     'section_title', 'Phần 1',
     'number', 12,
     'checkable', true,
     'learner_hidden', false,
     'assets', '[]'::jsonb),
-  'Câu tìm thấy: đủ trường, có đáp án + giải thích (như get_quiz), checkable / learner_hidden / assets (023), không có flags');
+  'Câu tìm thấy: đủ trường, đáp án + giải thích null (026), checkable / learner_hidden / assets (023), không có flags');
 select is(tests.embed('la', '[{"item":"qa","section":"p1","number":13}]') -> 0 -> 'answer',
-  '["Hà Nội","Ha Noi"]'::jsonb, 'short_text: đáp án là mảng chuỗi');
+  'null'::jsonb, 'short_text: cũng không có đáp án (026)');
+select is(tests.embed('la', '[{"item":"qa","section":"p1","number":13}]') -> 0 -> 'type',
+  '"short_text"'::jsonb, 'short_text: vẫn trả kiểu câu');
 select is(tests.embed('la', '[{"item":" QA ","section":"P1","number":12}]') -> 0 -> 'ref',
   '{"item":"qa","section":"p1","number":12}'::jsonb, 'Slug / khoá phần được chuẩn hoá (chữ thường, bỏ khoảng trắng)');
 select is(tests.embed('la', '[]'), '[]'::jsonb, 'Mảng rỗng → mảng rỗng');
@@ -263,8 +266,11 @@ reset role;
 select tests.login('owner');
 select is(tests.embed('la', '[{"item":"quiz-nhap","section":"p1","number":1}]') -> 0 -> 'id',
   to_jsonb(tests.id('xd')), 'Người sửa được thấy câu của quiz nháp');
-select is(tests.embed('ld', '[{"item":"qa","section":"p2","number":1}]') -> 0 -> 'answer',
-  '["a","c"]'::jsonb, 'Người sửa được đọc bài nháp');
+select is(tests.embed('ld', '[{"item":"qa","section":"p2","number":1}]') -> 0 -> 'type',
+  '"multiple"'::jsonb, 'Người sửa được đọc bài nháp');
+select ok(not jsonb_path_exists(tests.embed('ld', '[{"item":"qa","section":"p2","number":1}]'),
+            '$[*] ? (@.answer != null || @.explanation_md != null)'),
+  'Người sửa được: câu nhúng cũng không kèm đáp án / lời giải (026)');
 select is(tests.embed('la', '[{"item":"quiz-rac","section":"p1","number":1}]') -> 0 -> 'missing',
   'true'::jsonb, 'Quiz trong thùng rác → missing cả với người sửa được');
 select is(tests.embed('lp', '[{"item":"qa","section":"p1","number":12}]') -> 0 -> 'missing',
@@ -354,8 +360,10 @@ reset role;
 insert into public.space_grants (space_id, user_id, password_version, expires_at)
   values (tests.id('W'), tests.uid('guest'), 1, now() + interval '1 day');
 select tests.guest_login();
+select is(tests.embed('lw', '[{"item":"qw","section":"p1","number":1}]') -> 0 -> 'id',
+  to_jsonb(tests.id('xw')), 'Phiên ẩn danh đã mở khoá: thấy câu');
 select is(tests.embed('lw', '[{"item":"qw","section":"p1","number":1}]') -> 0 -> 'answer',
-  '"a"'::jsonb, 'Phiên ẩn danh đã mở khoá: thấy câu kèm đáp án');
+  'null'::jsonb, 'Phiên ẩn danh đã mở khoá: không kèm đáp án (026)');
 reset role;
 update public.spaces set password_version = 2 where id = tests.id('W');
 select tests.guest_login();
@@ -428,8 +436,10 @@ select is(tests.embed('la', '[{"item":"qa","section":"p1","number":12}]') -> 0 -
 reset role;
 
 select tests.login('owner');
+select is(tests.embed('la', '[{"item":"quiz-kin","section":"p1","number":1}]') -> 0 -> 'id',
+  to_jsonb(tests.id('xs')), 'Người sửa được: thấy câu của quiz kín');
 select is(tests.embed('la', '[{"item":"quiz-kin","section":"p1","number":1}]') -> 0 -> 'answer',
-  '"b"'::jsonb, 'Người sửa được: thấy câu của quiz kín kèm đáp án');
+  'null'::jsonb, 'Người sửa được: câu quiz kín cũng không kèm đáp án (026)');
 select is(tests.embed('la', '[{"item":"quiz-kin","section":"p1","number":1}]') -> 0 -> 'checkable',
   'true'::jsonb, 'Người sửa được: câu quiz kín checkable (bỏ qua điều kiện luyện tập)');
 reset role;

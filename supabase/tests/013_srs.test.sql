@@ -332,7 +332,7 @@ reset role;
 -- Dãy khoảng qua submit_attempt (A, q1) ----------------------------------------------------
 
 select tests.login('a');
-select is(tests.submit(tests.pl('Q', 'c1', 'exam', true, tests.ans('q1', '"a"'))) -> 'correct', '1'::jsonb,
+select is(tests.submit(tests.pl('Q', 'c1', 'practice', true, tests.ans('q1', '"a"'))) -> 'correct', '1'::jsonb,
   'A nộp q1 đúng');
 reset role;
 select is(tests.st('a', 'q1'), '{"correct":1,"wrong":0,"reps":1,"iv":1,"ease":2.50,"due":86400}'::jsonb,
@@ -340,7 +340,7 @@ select is(tests.st('a', 'q1'), '{"correct":1,"wrong":0,"reps":1,"iv":1,"ease":2.
 
 select tests.past('a', 'q1');
 select tests.login('a');
-select is(tests.submit(tests.pl('Q', 'c2', 'exam', true, tests.ans('q1', '"a"'))) -> 'correct', '1'::jsonb,
+select is(tests.submit(tests.pl('Q', 'c2', 'practice', true, tests.ans('q1', '"a"'))) -> 'correct', '1'::jsonb,
   'A ôn q1 đúng hạn');
 reset role;
 select is(tests.st('a', 'q1'), '{"correct":2,"wrong":0,"reps":2,"iv":6,"ease":2.50,"due":518400}'::jsonb,
@@ -349,7 +349,7 @@ select is(tests.st('a', 'q1'), '{"correct":2,"wrong":0,"reps":2,"iv":6,"ease":2.
 -- Ôn sớm (chưa tới due_at): không tiến. Đồng thời ghim INSERT … ON CONFLICT: dòng đề xuất của
 -- BEFORE INSERT có reps 1 / khoảng 1 ngày, dòng thật phải giữ reps 2 / 6 ngày.
 select tests.login('a');
-select is(tests.submit(tests.pl('Q', 'c3', 'exam', true, tests.ans('q1', '"a"'))) -> 'correct', '1'::jsonb,
+select is(tests.submit(tests.pl('Q', 'c3', 'practice', true, tests.ans('q1', '"a"'))) -> 'correct', '1'::jsonb,
   'A làm lại q1 đúng khi chưa tới hạn');
 reset role;
 select is(tests.st('a', 'q1'), '{"correct":3,"wrong":0,"reps":2,"iv":6,"ease":2.50,"due":518400}'::jsonb,
@@ -465,7 +465,7 @@ select is(tests.st('b', 'q1') - 'ease' - 'due', '{"correct":1,"wrong":0,"reps":1
 select is(tests.st('b', 'q3') - 'ease', '{"correct":1,"wrong":0,"reps":1,"iv":1,"due":86400}'::jsonb,
   'q3 (mới trong lần nộp) tiến đúng một lần');
 select tests.login('b');
-select is(tests.submit(tests.pl('Q', 'pb2', 'exam', true, tests.ans('q3', '"b"'), tests.ans('q3', '"b"')))
+select is(tests.submit(tests.pl('Q', 'pb2', 'practice', true, tests.ans('q3', '"b"'), tests.ans('q3', '"b"')))
           ->> 'detail', 'duplicate_q', 'Một câu hai lần trong một lần gửi: duplicate_q');
 reset role;
 select is(tests.st('b', 'q3') - 'ease', '{"correct":1,"wrong":0,"reps":1,"iv":1,"due":86400}'::jsonb,
@@ -473,7 +473,7 @@ select is(tests.st('b', 'q3') - 'ease', '{"correct":1,"wrong":0,"reps":1,"iv":1,
 
 -- B sai q2 qua submit_attempt: lịch sai 10 phút.
 select tests.login('b');
-select is(tests.submit(tests.pl('Q', 'pb2', 'exam', true, tests.ans('q2', '["a"]'))) -> 'wrong', '1'::jsonb,
+select is(tests.submit(tests.pl('Q', 'pb2', 'practice', true, tests.ans('q2', '["a"]'))) -> 'wrong', '1'::jsonb,
   'B nộp q2 sai');
 reset role;
 select is(tests.st('b', 'q2'), '{"correct":0,"wrong":1,"reps":0,"iv":1,"ease":2.30,"due":600}'::jsonb,
@@ -500,7 +500,7 @@ select is(tests.st('c', 'q1') - 'due', '{"correct":0,"wrong":1,"reps":0,"iv":1,"
 select ok((tests.st('c', 'q1') ->> 'due')::int < 0, 'Gộp lại: due_at cũ (đã tới hạn) giữ nguyên');
 
 select tests.login('c');
-select is(tests.submit(tests.pl('Q2', 'g1', 'exam', true, tests.ans('q5', '"a"'))) -> 'correct', '1'::jsonb,
+select is(tests.submit(tests.pl('Q2', 'g1', 'practice', true, tests.ans('q5', '"a"'))) -> 'correct', '1'::jsonb,
   'C làm q5 đúng');
 reset role;
 select is(tests.st('c', 'q5') ->> 'reps', '1', 'C q5: reps 1');
