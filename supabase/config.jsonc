@@ -190,7 +190,14 @@
     // The public URL that Auth serves on. Defaults to the API external URL with `/auth/v1` appended.
     // "external_url": "",
     // A list of *exact* URLs that auth providers are permitted to redirect to post authentication.
-    "additional_redirect_urls": ["http://localhost:4173"],
+    // /welcome và /reset-password: link mời / đặt lại mật khẩu qua email chuyển về đây (D-48).
+    "additional_redirect_urls": [
+      "http://localhost:4173",
+      "http://localhost:4173/welcome",
+      "http://localhost:4173/reset-password",
+      "http://localhost:5173/welcome",
+      "http://localhost:5173/reset-password",
+    ],
     // How long tokens are valid for, in seconds. Defaults to 3600 (1 hour), maximum 604,800 (1 week).
     "jwt_expiry": 3600,
     // JWT issuer URL. If not set, defaults to auth.external_url.
@@ -228,7 +235,8 @@
 
     "rate_limit": {
       // Number of emails that can be sent per hour. Requires auth.email.smtp to be enabled.
-      "email_sent": 2,
+      // Local: thư rơi vào mailpit; e2e email.spec gửi vài thư mỗi lượt chạy nên nới ra.
+      "email_sent": 100,
       // Number of SMS messages that can be sent per hour. Requires auth.sms to be enabled.
       "sms_sent": 30,
       // Number of anonymous sign-ins that can be made per hour per IP address. Requires enable_anonymous_sign_ins = true.
@@ -460,9 +468,14 @@
     // The Deno major version to use.
     "deno_version": 2,
 
-    // "secrets": {
-    //   "secret_key": "env(SECRET_VALUE)"
-    // },
+    // Local có mailpit (local_smtp) hứng mọi thư của GoTrue nên coi như đã có SMTP: admin-users
+    // cho chọn "Gửi email" khi mời (D-48). Prod: chủ dự án tự đặt khi cấu hình SMTP thật.
+    // STUDYVAULT_SITE_URL: thư mời (delivery 'email') luôn trỏ về đây, không theo Origin người gọi;
+    // local là bản build e2e (vite preview :4173, có trong additional_redirect_urls).
+    "secrets": {
+      "SMTP_CONFIGURED": "true",
+      "STUDYVAULT_SITE_URL": "http://localhost:4173",
+    },
   },
 
   "analytics": {

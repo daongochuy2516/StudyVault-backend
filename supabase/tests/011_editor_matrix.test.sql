@@ -436,6 +436,9 @@ $$;
 
 create function tests.write_expect(p_who text, p_sp tests.sp) returns text language sql stable as $$
   select case
+    -- 015_trash (D-42, R3): không gian trong thùng rác thì mọi đường ghi nội dung báo in_trash.
+    when edit and p_sp.deleted then 'ins=in_trash upd=1 reorder=in_trash question=in_trash '
+      'import=in_trash lesson=in_trash asset=in_trash cwo=false cpm=false'
     when edit then 'ins=ok upd=1 reorder=ok question=ok import=ok lesson=ok asset=ok cwo=true cpm=true'
     else format('ins=new row violates row-level security policy for table "items" upd=0 '
                 'reorder=forbidden question=%1$s import=%1$s lesson=%1$s asset=%1$s cwo=false cpm=false',
@@ -462,8 +465,8 @@ order by o.who, o.sp;
 select is((select count(*)::int from tests.wobserved), 330, 'Ma trận ghi đủ 11 × 30 ô');
 
 select is((select count(*)::int from public.items where slug = 'p-editor-coeditor'
-             and space_id in (select id from tests.sp where variant = 'c')), 15,
-  'Biên tập viên cùng sửa thêm được mục ở mọi không gian được mời (kể cả nháp, đã xoá)');
+             and space_id in (select id from tests.sp where variant = 'c')), 10,
+  'Biên tập viên cùng sửa thêm được mục ở mọi không gian được mời còn sống (kể cả nháp; thùng rác thì không, 015)');
 select is((select count(*)::int from public.items where slug = 'p-editor-owner'
              and space_id in (select id from tests.sp where variant = 'c')), 0,
   'editor_owner không thêm được mục vào không gian của người khác');

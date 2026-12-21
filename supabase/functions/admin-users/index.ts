@@ -10,6 +10,7 @@
 // POST { action: 'capabilities' }                     → { smtp } (P6-06, D-48)
 // POST { action: 'invite', email, display_name, role, space_id?, delivery? }
 // POST { action: 'send-link', email, delivery? }       → gửi lại / lấy lại liên kết đặt mật khẩu
+//   chỉ cho tài khoản còn chờ kích hoạt (sv_welcome hoặc chưa đăng nhập lần nào), không cho admin
 //   delivery 'email' (cần SMTP_CONFIGURED=true) → { delivery: 'email' }
 //   delivery 'link'                             → { delivery: 'link', link } để admin tự gửi
 import {
@@ -58,10 +59,12 @@ function delivery(v: unknown): 'email' | 'link' {
   if (d === 'email' && !SMTP_CONFIGURED) throw new HttpError(409, 'smtp_not_configured');
   return d;
 }
-/** Trang /welcome của đúng frontend đang gọi (Deploy Preview, localhost) nếu origin nằm trong
- *  danh sách CORS; còn lại về tên miền chính. GoTrue vẫn kiểm lại với URI allow list của nó. */
-function welcomeUrl(req: Request): string {
-  const origin = corsHeaders(req)['access-control-allow-origin'];
+/** Trang /welcome mà liên kết trỏ về. Thư gửi thẳng cho người được mời luôn về tên miền chính
+ *  (STUDYVAULT_SITE_URL): admin mời từ `npm run dev` hay Deploy Preview không được gửi cho người
+ *  thật một liên kết về localhost / bản xem trước. Liên kết "tự gửi" thì admin thấy trước khi gửi,
+ *  nên theo frontend đang gọi nếu origin nằm trong danh sách CORS. GoTrue vẫn kiểm allow list. */
+function welcomeUrl(req: Request, how: 'email' | 'link'): string {
+  const origin = how === 'link' ? corsHeaders(req)['access-control-allow-origin'] : undefined;
   return `${origin ?? DEFAULT_SITE}/welcome`;
 }
 function role(v: unknown): (typeof ROLES)[number] {
@@ -93,7 +96,7 @@ async function welcomeLink(
   to: string,
   how: 'email' | 'link',
 ): Promise<{ delivery: 'email' } | { delivery: 'link'; link: string }> {
-  const redirectTo = welcomeUrl(req);
+  const redirectTo = welcomeUrl(req, how);
   if (how === 'email') {
     // Gọi bằng service_role nên GoTrue bỏ qua captcha; vẫn chịu giới hạn gửi email của GoTrue.
     const { error } = await svc.auth.resetPasswordForEmail(to, { redirectTo });
@@ -109,6 +112,31 @@ async function welcomeLink(
   const link = data.properties?.action_link;
   if (!link) throw new HttpError(500, 'internal');
   return { delivery: 'link', link };
+}
+
+/** Tìm tài khoản theo email (Auth admin API không có tra cứu theo email; số tài khoản nhỏ). */
+async function findUserByEmail(svc: Svc, to: string) {
+  for (let page = 1; page <= 20; page++) {
+    const { data, error } = await svc.auth.admin.listUsers({ page, perPage: 500 });
+    if (error) dbError(error);
+    const found = data.users.find((u) => (u.email ?? '').toLowerCase() === to);
+    if (found) return found;
+    if (data.users.length < 500) break;
+  }
+  throw new HttpError(404, 'user_not_found');
+}
+
+/**
+ * `send-link` chỉ dành cho người còn chờ kích hoạt: còn cờ sv_welcome (được mời, chưa đặt mật khẩu)
+ * hoặc chưa đăng nhập lần nào. Tài khoản đang dùng thì không: liên kết đăng nhập được mà không đổi
+ * mật khẩu, admin sẽ lặng lẽ vào được tài khoản người khác. Không bao giờ cho tài khoản admin.
+ */
+function isPendingInvite(
+  user: { last_sign_in_at?: string | null; user_metadata?: Record<string, unknown> | null },
+  profileRole: string | null | undefined,
+): boolean {
+  if (profileRole === 'admin') return false;
+  return user.user_metadata?.sv_welcome === true || !user.last_sign_in_at;
 }
 
 serve('admin-users', async (req) => {
@@ -204,6 +232,8 @@ serve('admin-users', async (req) => {
     case 'reset-password': {
       const { error } = await svc.auth.admin.updateUserById(id(body.id), {
         password: password(body.password),
+        // Người được mời chưa tự đặt mật khẩu mà admin đặt hộ: bỏ cờ chờ, frontend thôi bắt về /welcome.
+        user_metadata: { sv_welcome: null },
       });
       if (error) dbError(error);
       return json(req, { ok: true });
@@ -241,35 +271,37 @@ serve('admin-users', async (req) => {
     case 'invite': {
       // Đường "admin cấp" (D-18): app_metadata.provisioned_by nên handle_new_user cho qua mà không
       // cần mã mời, chạy được cả khi tạm dừng đăng ký. Không đặt mật khẩu: người được mời tự đặt ở
-      // /welcome qua liên kết. user_metadata.sv_welcome chỉ để mẫu email chọn lời "mời" (D-48).
+      // /welcome qua liên kết. user_metadata.sv_welcome: mẫu email chọn lời "mời", frontend
+      // bắt về /welcome cho tới khi đặt mật khẩu (D-48).
       const to = email(body.email);
       const name = str(body.display_name, 'invalid_name', 80);
+      // Không mời thẳng làm admin: lộ liên kết = lộ quyền admin. Phong admin sau ở danh sách.
       const r = role(body.role ?? 'member');
+      if (r === 'admin') throw new HttpError(400, 'invalid_role');
       const how = delivery(body.delivery);
       const spaceId = body.space_id == null ? null : id(body.space_id);
       if (spaceId) {
         // Kiểm trước khi tạo tài khoản để không gian sai không để lại tài khoản mồ côi.
+        // select('*'): 015_trash thêm spaces.deleted_at; trước khi 015 chạy cột chưa có, chọn tên cột
+        // cụ thể sẽ lỗi. Không gian trong thùng rác coi như không có.
         const { data: space, error } = await svc
           .from('spaces')
-          .select('id')
+          .select('*')
           .eq('id', spaceId)
           .maybeSingle();
         if (error) dbError(error);
-        if (!space) throw new HttpError(404, 'not_found');
+        if (!space || (space as { deleted_at?: string | null }).deleted_at)
+          throw new HttpError(404, 'not_found');
       }
       const { data, error } = await svc.auth.admin.createUser({
         email: to,
         email_confirm: true,
         user_metadata: { display_name: name, sv_welcome: true },
-        app_metadata: { provisioned_by: 'admin', initial_role: r === 'admin' ? 'member' : r },
+        app_metadata: { provisioned_by: 'admin', initial_role: r },
       });
       if (error) dbError(error);
       const uid = data.user.id;
       try {
-        if (r === 'admin') {
-          const { error: e2 } = await svc.from('profiles').update({ role: 'admin' }).eq('id', uid);
-          if (e2) dbError(e2);
-        }
         if (spaceId) {
           const { error: e3 } = await svc
             .from('space_members')
@@ -298,7 +330,16 @@ serve('admin-users', async (req) => {
     case 'send-link': {
       // Liên kết recovery hết hạn sau GOTRUE_MAILER_OTP_EXP (mặc định 1 giờ): admin lấy lại cái mới.
       const to = email(body.email);
-      return json(req, await welcomeLink(svc, req, to, delivery(body.delivery)));
+      const how = delivery(body.delivery);
+      const user = await findUserByEmail(svc, to);
+      const { data: profile, error } = await svc
+        .from('profiles')
+        .select('role')
+        .eq('id', user.id)
+        .maybeSingle();
+      if (error) dbError(error);
+      if (!isPendingInvite(user, profile?.role)) throw new HttpError(409, 'not_pending');
+      return json(req, await welcomeLink(svc, req, to, how));
     }
 
     default:
