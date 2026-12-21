@@ -230,8 +230,8 @@ select is(
      and 'search_path=""' = any (p.proconfig)),
   array['import_quiz', 'list_import_runs', 'save_lesson', 'save_lesson_core', 'undo_import_run'],
   'Hàm security definer đặt search_path = ''''');
-select is((select count(*)::int from cron.job where jobname = 'studyvault-prune-imports'), 0,
-  'Migration không hẹn giờ job dọn (chờ duyệt, supabase/proposals/012b)');
+select is((select count(*)::int from cron.job where jobname = 'studyvault-prune-imports'), 1,
+  'Có đúng một job dọn lịch sử nhập (hẹn giờ ở 016_approved_jobs sau khi chủ dự án duyệt)');
 select ok(exists (select 1 from public.app_migrations where id = '012_import_history'), 'Ghi sổ 012');
 
 -- Lần nhập 1: replace_all vào quiz rỗng (có nguồn, xin run_id) ------------------------------
