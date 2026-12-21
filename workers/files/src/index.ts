@@ -25,7 +25,7 @@ const PASS_HEADERS = [
   'last-modified',
   'content-disposition',
 ];
-const PREVIEW_ORIGIN = /^https:\/\/deploy-preview-\d+--studyvault\.netlify\.app$/;
+const PREVIEW_ORIGIN = /^https:\/\/deploy-preview-\d+--studyvault-441\.netlify\.app$/;
 
 function allowedOrigin(req: Request, env: Env): string | null {
   const origin = req.headers.get('origin');

@@ -3,11 +3,11 @@ import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2';
 
 const ORIGINS = (
   Deno.env.get('STUDYVAULT_ALLOWED_ORIGINS') ??
-  'https://studyvault.daongochuy.qzz.io,https://studyvault.netlify.app,http://localhost:5173,http://localhost:4173'
+  'https://studyvault.daongochuy.qzz.io,https://studyvault-441.netlify.app,http://localhost:5173,http://localhost:4173'
 )
   .split(',')
   .map((s) => s.trim());
-const PREVIEW_ORIGIN = /^https:\/\/deploy-preview-\d+--studyvault\.netlify\.app$/;
+const PREVIEW_ORIGIN = /^https:\/\/deploy-preview-\d+--studyvault-441\.netlify\.app$/;
 
 export function corsHeaders(req: Request): Record<string, string> {
   const origin = req.headers.get('origin') ?? '';

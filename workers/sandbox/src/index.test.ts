@@ -4,7 +4,7 @@ import worker, { handle, loaderCsp, parseOrigins, previewAncestor, type Env } fr
 
 const env: Env = {
   ALLOWED_PARENT_ORIGINS:
-    'https://studyvault.daongochuy.qzz.io, https://studyvault.netlify.app,http://localhost:5173,not a url',
+    'https://studyvault.daongochuy.qzz.io, https://studyvault-441.netlify.app,http://localhost:5173,not a url',
 };
 
 function req(path: string, init: RequestInit = {}) {
@@ -37,7 +37,7 @@ describe('worker stvsandbox', () => {
     expect(csp.get('sandbox')).toBe('allow-scripts allow-popups allow-modals allow-forms');
     expect(csp.get('sandbox')).not.toContain('allow-same-origin');
     expect(csp.get('frame-ancestors')).toBe(
-      'https://studyvault.daongochuy.qzz.io https://studyvault.netlify.app http://localhost:5173',
+      'https://studyvault.daongochuy.qzz.io https://studyvault-441.netlify.app http://localhost:5173',
     );
     const body = await res.text();
     expect(body).toContain('<script>');
@@ -55,17 +55,17 @@ describe('worker stvsandbox', () => {
   it('Deploy Preview được thêm vào frame-ancestors theo Referer, origin lạ thì không', () => {
     const preview = handle(
       req('/loader', {
-        headers: { referer: 'https://deploy-preview-42--studyvault.netlify.app/' },
+        headers: { referer: 'https://deploy-preview-42--studyvault-441.netlify.app/' },
       }),
       env,
     );
     expect(preview.headers.get('content-security-policy')).toContain(
-      'https://deploy-preview-42--studyvault.netlify.app;',
+      'https://deploy-preview-42--studyvault-441.netlify.app;',
     );
     for (const referer of [
       'https://evil.netlify.app/',
-      'https://deploy-preview-42--studyvault.netlify.app.evil.example/',
-      'https://deploy-preview-x--studyvault.netlify.app/',
+      'https://deploy-preview-42--studyvault-441.netlify.app.evil.example/',
+      'https://deploy-preview-x--studyvault-441.netlify.app/',
       'not a url',
     ]) {
       const res = handle(req('/loader', { headers: { referer } }), env);

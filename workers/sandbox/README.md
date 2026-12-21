@@ -10,7 +10,7 @@ Mục `html` (vd. trang tự chứa `nmthck1`) chạy trong `<iframe sandbox>` *
 
 1. App (`src/components/html/HtmlFrame.tsx` ở repo frontend) tạo `<iframe sandbox="allow-scripts allow-popups allow-modals allow-forms" src="https://stvsandbox…/loader" referrerpolicy="origin">`.
 2. Iframe `load` → app gửi `init{nonce}` (128 bit ngẫu nhiên).
-3. Loader chỉ nhận tin từ `window.parent` có origin trong `ALLOWED_PARENT_ORIGINS` (hoặc khớp mẫu Deploy Preview `https://deploy-preview-<số>--studyvault.netlify.app`). Lần `init` đầu chốt origin + nonce; loader trả `ready{nonce}` tới **đúng origin đó** (không bao giờ `'*'`).
+3. Loader chỉ nhận tin từ `window.parent` có origin trong `ALLOWED_PARENT_ORIGINS` (hoặc khớp mẫu Deploy Preview `https://deploy-preview-<số>--studyvault-441.netlify.app`). Lần `init` đầu chốt origin + nonce; loader trả `ready{nonce}` tới **đúng origin đó** (không bao giờ `'*'`).
 4. App chỉ nhận tin có `event.source === iframe.contentWindow`, origin `"null"` (origin mờ do sandbox) hoặc đúng origin sandbox, dữ liệu qua zod, nonce khớp → gửi `render{nonce, html, title}`.
 5. Loader ghi HTML vào một iframe con (`srcdoc`, cùng cờ sandbox), trả `rendered` hoặc `error{too_large|bad_message}`. Giới hạn 10 MB.
 

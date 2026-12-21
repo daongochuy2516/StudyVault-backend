@@ -15,7 +15,7 @@ export default defineConfig({
     env: {
       // Origin của app được nhúng loader và gửi HTML. Deploy Preview Netlify khớp bằng mẫu trong code.
       ALLOWED_PARENT_ORIGINS: bindings.text(
-        'https://studyvault.daongochuy.qzz.io,https://studyvault.netlify.app,http://localhost:5173,http://localhost:4173',
+        'https://studyvault.daongochuy.qzz.io,https://studyvault-441.netlify.app,http://localhost:5173,http://localhost:4173',
       ),
     },
   },

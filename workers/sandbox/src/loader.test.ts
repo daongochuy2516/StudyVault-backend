@@ -11,7 +11,7 @@ const NONCE = 'a'.repeat(32);
 const OTHER_NONCE = 'b'.repeat(32);
 const config: LoaderConfig = {
   allowedOrigins: [APP, 'http://localhost:5173'],
-  previewPattern: '^https:\\/\\/deploy-preview-\\d+--studyvault\\.netlify\\.app$',
+  previewPattern: '^https:\\/\\/deploy-preview-\\d+--studyvault-441\\.netlify\\.app$',
   maxChars: 1000,
 };
 
@@ -159,7 +159,7 @@ describe('loader sandbox', () => {
 
   it('Deploy Preview được nhận theo mẫu', () => {
     const { parent, dispatch } = setup();
-    const origin = 'https://deploy-preview-7--studyvault.netlify.app';
+    const origin = 'https://deploy-preview-7--studyvault-441.netlify.app';
     dispatch(msg('init'), { origin });
     expect(parent.postMessage).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'ready' }),

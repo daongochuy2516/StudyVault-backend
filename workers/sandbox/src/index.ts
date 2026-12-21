@@ -7,7 +7,7 @@ export interface Env {
 }
 
 /** Deploy Preview của Netlify; CSP frame-ancestors không có wildcard giữa tên nên thêm động. */
-export const PREVIEW_ORIGIN = /^https:\/\/deploy-preview-\d+--studyvault\.netlify\.app$/;
+export const PREVIEW_ORIGIN = /^https:\/\/deploy-preview-\d+--studyvault-441\.netlify\.app$/;
 const MAX_HTML_CHARS = 10 * 1024 * 1024;
 
 export function parseOrigins(list: string): string[] {

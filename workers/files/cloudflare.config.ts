@@ -16,7 +16,7 @@ export default defineConfig({
     env: {
       R2_PREFIX: bindings.text('studyvault/'),
       ALLOWED_ORIGINS: bindings.text(
-        'https://studyvault.daongochuy.qzz.io,https://studyvault.netlify.app,http://localhost:5173,http://localhost:4173',
+        'https://studyvault.daongochuy.qzz.io,https://studyvault-441.netlify.app,http://localhost:5173,http://localhost:4173',
       ),
       R2_ENDPOINT: bindings.secret(),
       R2_BUCKET: bindings.secret(),

@@ -85,7 +85,7 @@ Mở `nano .env`. **Mọi giá trị mặc định đều phải đổi trước
 SUPABASE_PUBLIC_URL=https://stvapi.daongochuy.qzz.io
 API_EXTERNAL_URL=https://stvapi.daongochuy.qzz.io/auth/v1
 SITE_URL=https://studyvault.daongochuy.qzz.io
-ADDITIONAL_REDIRECT_URLS=http://localhost:5173/**,https://studyvault.netlify.app/**,https://deploy-preview-*--studyvault.netlify.app/**
+ADDITIONAL_REDIRECT_URLS=http://localhost:5173/**,https://studyvault-441.netlify.app/**,https://deploy-preview-*--studyvault-441.netlify.app/**
 
 # Auth (mục 3)
 DISABLE_SIGNUP=false
