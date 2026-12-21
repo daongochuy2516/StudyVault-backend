@@ -14,9 +14,12 @@
 //   chỉ cho tài khoản còn chờ kích hoạt (sv_welcome hoặc chưa đăng nhập lần nào), không cho admin
 //   delivery 'email' (cần SMTP_CONFIGURED=true) → { delivery: 'email' }
 //   delivery 'link'                             → { delivery: 'link', link } để admin tự gửi
+//   link = <app>/auth/confirm?token_hash=…&type=recovery&email=… (10 §4b): app hiện email đích,
+//   chỉ gọi verifyOtp sau khi người nhận bấm xác nhận, rồi so email với tài khoản vừa đăng nhập;
+//   không dùng action_link của GoTrue (mở là đăng nhập ngay).
 import {
   callerClient,
-  corsHeaders,
+  listedOrigin,
   HttpError,
   json,
   readJson,
@@ -60,14 +63,42 @@ function delivery(v: unknown): 'email' | 'link' {
   if (d === 'email' && !SMTP_CONFIGURED) throw new HttpError(409, 'smtp_not_configured');
   return d;
 }
-/** Trang /welcome mà liên kết trỏ về. Thư gửi thẳng cho người được mời luôn về tên miền chính
+/** Gốc của app mà liên kết trỏ về. Thư gửi thẳng cho người được mời luôn về tên miền chính
  *  (STUDYVAULT_SITE_URL): admin mời từ `npm run dev` hay Deploy Preview không được gửi cho người
  *  thật một liên kết về localhost / bản xem trước. Liên kết "tự gửi" thì admin thấy trước khi gửi,
- *  nên theo frontend đang gọi nếu origin nằm trong danh sách CORS. GoTrue vẫn kiểm allow list. */
-function welcomeUrl(req: Request, how: 'email' | 'link'): string {
-  const origin = how === 'link' ? corsHeaders(req)['access-control-allow-origin'] : undefined;
-  return `${origin ?? DEFAULT_SITE}/welcome`;
+ *  nên theo frontend đang gọi, nhưng chỉ khi origin nằm đúng trong STUDYVAULT_ALLOWED_ORIGINS:
+ *  token đi thẳng tới <origin>/auth/confirm, không còn qua allow list của GoTrue, nên Deploy Preview
+ *  (dựng được từ PR của người ngoài) về tên miền chính. */
+function appBase(req: Request, how: 'email' | 'link'): string {
+  const origin = how === 'link' ? listedOrigin(req) : undefined;
+  return origin ?? DEFAULT_SITE;
 }
+
+/** Loại token GoTrue (`verification_type` của generateLink) mà trang /auth/confirm nhận. */
+const LINK_TYPES = new Set(['recovery', 'invite', 'magiclink', 'signup', 'email_change']);
+const TOKEN_HASH = /^[A-Za-z0-9_-]{6,256}$/;
+
+/**
+ * Liên kết "tự gửi" (10 §4b, D-58): về trang /auth/confirm của app, mang `token_hash` + `type` +
+ * `email` (email đích: app hiện trước khi bấm, so với tài khoản sau verifyOtp; thiếu thì app không
+ * nhận link).
+ * Không dùng `action_link` (…/auth/v1/verify?token=…): mở là GoTrue đổi token thành phiên ngay,
+ * rồi chuyển về app kèm `#access_token` (app không đọc nữa). Trang /auth/confirm chỉ gọi
+ * `verifyOtp` khi người nhận bấm nút, và không âm thầm thay phiên đang có.
+ */
+export function appConfirmLink(
+  base: string,
+  properties: { hashed_token?: unknown; verification_type?: unknown } | null | undefined,
+  to: string,
+): string {
+  const hash = properties?.hashed_token;
+  if (typeof hash !== 'string' || !TOKEN_HASH.test(hash)) throw new HttpError(500, 'internal');
+  const raw = properties?.verification_type;
+  const type = typeof raw === 'string' && LINK_TYPES.has(raw) ? raw : 'recovery';
+  const params = new URLSearchParams({ token_hash: hash, type, email: to });
+  return `${base.replace(/\/+$/, '')}/auth/confirm?${params.toString()}`;
+}
+
 function role(v: unknown): (typeof ROLES)[number] {
   if (!ROLES.includes(v as (typeof ROLES)[number])) throw new HttpError(400, 'invalid_role');
   return v as (typeof ROLES)[number];
@@ -111,7 +142,9 @@ function auditedServiceClient(actor: string | null) {
 
 type Svc = ReturnType<typeof serviceClient>;
 
-/** Liên kết đặt mật khẩu (loại recovery, về /welcome): gửi email qua GoTrue hoặc trả về để copy.
+/** Liên kết đặt mật khẩu (loại recovery): gửi email qua GoTrue hoặc trả về để copy. Cả hai đều
+ *  về /auth/confirm của app (mẫu thư recovery dựng link từ `{{ .TokenHash }}`); app thấy
+ *  `sv_welcome` thì đưa sang /welcome. `redirectTo` (/welcome) chỉ còn là `{{ .RedirectTo }}`.
  *  Lỗi gửi email trả về mã thay vì ném, để `invite` lùi về liên kết khi tài khoản đã tạo xong. */
 async function welcomeLink(
   svc: Svc,
@@ -119,7 +152,8 @@ async function welcomeLink(
   to: string,
   how: 'email' | 'link',
 ): Promise<{ delivery: 'email' } | { delivery: 'link'; link: string }> {
-  const redirectTo = welcomeUrl(req, how);
+  const base = appBase(req, how);
+  const redirectTo = `${base}/welcome`;
   if (how === 'email') {
     // Gọi bằng service_role nên GoTrue bỏ qua captcha; vẫn chịu giới hạn gửi email của GoTrue.
     const { error } = await svc.auth.resetPasswordForEmail(to, { redirectTo });
@@ -132,9 +166,7 @@ async function welcomeLink(
     options: { redirectTo },
   });
   if (error) dbError(error);
-  const link = data.properties?.action_link;
-  if (!link) throw new HttpError(500, 'internal');
-  return { delivery: 'link', link };
+  return { delivery: 'link', link: appConfirmLink(base, data.properties, to) };
 }
 
 /** Tìm tài khoản theo email (Auth admin API không có tra cứu theo email; số tài khoản nhỏ). */

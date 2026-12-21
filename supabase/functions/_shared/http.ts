@@ -20,6 +20,14 @@ export function corsHeaders(req: Request): Record<string, string> {
   };
 }
 
+/** Origin nằm đúng trong danh sách STUDYVAULT_ALLOWED_ORIGINS (không tính Deploy Preview), hoặc
+ *  undefined. Dùng khi origin được ghi vào thứ mang bí mật (liên kết có token của admin-users):
+ *  bản xem trước có thể dựng từ PR của người ngoài, không được nhận token tài khoản. */
+export function listedOrigin(req: Request): string | undefined {
+  const origin = req.headers.get('origin') ?? '';
+  return ORIGINS.includes(origin) ? origin : undefined;
+}
+
 export function json(req: Request, body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,

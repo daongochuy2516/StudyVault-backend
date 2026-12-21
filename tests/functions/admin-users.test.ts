@@ -27,6 +27,7 @@ const h = vi.hoisted(() => {
     tables: {} as Record<string, Record<string, unknown> | null>,
     isAdmin: true,
     listUsersError: null as { message: string } | null,
+    linkProperties: {} as Record<string, unknown>,
     calls: {
       resetPasswordForEmail: [] as unknown[][],
       generateLink: [] as unknown[],
@@ -59,10 +60,7 @@ const h = vi.hoisted(() => {
         },
         generateLink: async (opts: unknown) => {
           state.calls.generateLink.push(opts);
-          return {
-            data: { properties: { action_link: 'https://api.test/auth/v1/verify?token=t' } },
-            error: null,
-          };
+          return { data: { properties: state.linkProperties }, error: null };
         },
       },
     },
@@ -83,6 +81,8 @@ const h = vi.hoisted(() => {
   return { HttpError, state, svc };
 });
 
+const LISTED = vi.hoisted(() => ['http://localhost:5173', 'http://localhost:4173']);
+
 vi.mock('../../supabase/functions/_shared/http.ts', () => ({
   HttpError: h.HttpError,
   serve: (_name: string, handler: (req: unknown) => Promise<unknown>) => {
@@ -90,10 +90,15 @@ vi.mock('../../supabase/functions/_shared/http.ts', () => ({
   },
   readJson: async (req: FakeRequest) => req.body,
   json: (_req: unknown, body: Row, status = 200) => ({ status, body }),
+  // Như bản thật: CORS nhận cả Deploy Preview; listedOrigin chỉ nhận đúng danh sách.
   corsHeaders: (req: FakeRequest): Record<string, string> =>
-    req.origin && ['http://localhost:5173', 'http://localhost:4173'].includes(req.origin)
+    req.origin &&
+    (LISTED.includes(req.origin) ||
+      /^https:\/\/deploy-preview-\d+--studyvault-441\.netlify\.app$/.test(req.origin))
       ? { 'access-control-allow-origin': req.origin }
       : {},
+  listedOrigin: (req: FakeRequest): string | undefined =>
+    req.origin && LISTED.includes(req.origin) ? req.origin : undefined,
   callerClient: () => ({ rpc: async () => ({ data: h.state.isAdmin, error: null }) }),
   serviceClient: (headers?: unknown) => {
     h.state.calls.serviceHeaders.push(headers);
@@ -104,6 +109,7 @@ vi.mock('../../supabase/functions/_shared/http.ts', () => ({
 const FUNCTION_PATH = '../../supabase/functions/admin-users/index.ts';
 const SITE = 'https://site.example';
 let call: Handler;
+let fn: { appConfirmLink: (base: string, properties: unknown, to: string) => string };
 
 beforeAll(async () => {
   vi.stubGlobal('Deno', {
@@ -111,7 +117,7 @@ beforeAll(async () => {
       get: (k: string) => ({ SMTP_CONFIGURED: 'true', STUDYVAULT_SITE_URL: SITE })[k],
     },
   });
-  await import(/* @vite-ignore */ FUNCTION_PATH);
+  fn = (await import(/* @vite-ignore */ FUNCTION_PATH)) as typeof fn;
   const handler = h.state.handler as unknown as Handler;
   call = (req) => handler({ headers: new Headers(), ...req });
 });
@@ -121,6 +127,11 @@ beforeEach(() => {
   h.state.tables = {};
   h.state.isAdmin = true;
   h.state.listUsersError = null;
+  h.state.linkProperties = {
+    action_link: 'https://api.test/auth/v1/verify?token=abc123def456&type=recovery',
+    hashed_token: 'abc123def456',
+    verification_type: 'recovery',
+  };
   for (const list of Object.values(h.state.calls)) list.length = 0;
 });
 
@@ -154,14 +165,90 @@ describe('admin-users: liên kết /welcome trỏ về đâu', () => {
   });
 
   it('liên kết tự gửi: theo origin của frontend đang gọi nếu được phép, không thì tên miền chính', async () => {
-    await call({ body: { ...invite, delivery: 'link' }, origin: 'http://localhost:5173' });
+    const local = await call({
+      body: { ...invite, delivery: 'link' },
+      origin: 'http://localhost:5173',
+    });
     expect(h.state.calls.generateLink[0]).toMatchObject({
+      type: 'recovery',
       options: { redirectTo: 'http://localhost:5173/welcome' },
     });
-    await call({ body: { ...invite, delivery: 'link' }, origin: 'https://evil.example' });
+    expect(local.body.link).toBe(
+      'http://localhost:5173/auth/confirm?token_hash=abc123def456&type=recovery&email=moi%40vidu.vn',
+    );
+    const other = await call({
+      body: { ...invite, delivery: 'link' },
+      origin: 'https://evil.example',
+    });
     expect(h.state.calls.generateLink[1]).toMatchObject({
       options: { redirectTo: `${SITE}/welcome` },
     });
+    expect(other.body.link).toBe(
+      `${SITE}/auth/confirm?token_hash=abc123def456&type=recovery&email=moi%40vidu.vn`,
+    );
+  });
+
+  it('liên kết tự gửi từ Deploy Preview (CORS nhận) vẫn về tên miền chính: token không tới bản xem trước', async () => {
+    const r = await call({
+      body: { ...invite, delivery: 'link' },
+      origin: 'https://deploy-preview-12--studyvault-441.netlify.app',
+    });
+    expect(h.state.calls.generateLink[0]).toMatchObject({
+      options: { redirectTo: `${SITE}/welcome` },
+    });
+    expect(String(r.body.link).startsWith(`${SITE}/auth/confirm?`)).toBe(true);
+  });
+});
+
+describe('admin-users: liên kết về /auth/confirm của app (10 §4b)', () => {
+  it('dựng từ hashed_token + verification_type, không dùng action_link của GoTrue', async () => {
+    h.state.users = [{ id: 'u1', email: 'moi@vidu.vn', last_sign_in_at: null, user_metadata: {} }];
+    h.state.tables.profiles = { role: 'member' };
+    const r = await call({
+      body: { action: 'send-link', email: 'moi@vidu.vn', delivery: 'link' },
+      origin: 'http://localhost:4173',
+    });
+    const link = new URL(String(r.body.link));
+    expect(link.origin + link.pathname).toBe('http://localhost:4173/auth/confirm');
+    expect(Object.fromEntries(link.searchParams)).toEqual({
+      token_hash: 'abc123def456',
+      type: 'recovery',
+      email: 'moi@vidu.vn',
+    });
+    expect(String(r.body.link)).not.toContain('/auth/v1/verify');
+  });
+
+  it('thiếu hashed_token (GoTrue cũ / lỗi) → 500 internal, không lùi về action_link', async () => {
+    h.state.linkProperties = { action_link: 'https://api.test/auth/v1/verify?token=t' };
+    const e = await rejected({
+      body: { action: 'invite', email: 'moi@vidu.vn', display_name: 'Mới', delivery: 'link' },
+    });
+    expect(e).toMatchObject({ status: 500, code: 'internal' });
+  });
+
+  it('appConfirmLink: mã hoá tham số, bỏ / thừa ở gốc, loại lạ thì về recovery, hash sai dạng thì ném', () => {
+    expect(
+      fn.appConfirmLink('https://a.example/', { hashed_token: 'pkce_ab-C_9' }, 'a+b@vidu.vn'),
+    ).toBe(
+      'https://a.example/auth/confirm?token_hash=pkce_ab-C_9&type=recovery&email=a%2Bb%40vidu.vn',
+    );
+    expect(
+      fn.appConfirmLink(
+        'https://a.example',
+        { hashed_token: 'abcdef', verification_type: 'magiclink' },
+        'x@y.vn',
+      ),
+    ).toBe('https://a.example/auth/confirm?token_hash=abcdef&type=magiclink&email=x%40y.vn');
+    expect(
+      fn.appConfirmLink(
+        'https://a.example',
+        { hashed_token: 'abcdef', verification_type: 'sms' },
+        'x@y.vn',
+      ),
+    ).toContain('type=recovery');
+    for (const bad of [undefined, null, {}, { hashed_token: 'a&b=c' }, { hashed_token: 'abc' }]) {
+      expect(() => fn.appConfirmLink('https://a.example', bad, 'x@y.vn')).toThrow('internal');
+    }
   });
 });
 
