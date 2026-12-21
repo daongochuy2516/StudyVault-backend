@@ -1,0 +1,16 @@
+{
+  "name": "studyvault-sandbox-worker",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Worker stvsandbox: origin riêng chạy trang HTML tự chứa trong iframe sandbox (D-31)",
+  "scripts": {
+    "deploy": "cf deploy",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.2.0",
+    "cf": "1.2.0",
+    "typescript": "~6.0",
+    "vite": "^8.4.4"
+  }
+}

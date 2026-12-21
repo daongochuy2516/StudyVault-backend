@@ -211,6 +211,19 @@ Lệnh chạy bằng role `postgres` (giống SQL Editor của bản cloud và C
 | File | Làm gì | Phase |
 | --- | --- | --- |
 | [`001_init.sql`](migrations/001_init.sql) | Extension `pgcrypto`, `pg_cron`; bảng `app_migrations`; hàm `set_updated_at()` | 0 |
+| [`002_accounts.sql`](migrations/002_accounts.sql) | `profiles`, `site_settings`, `invite_codes`, `invite_redemptions`; `current_role_name`, `is_admin`, `is_account`; trigger `handle_new_user` (deferred, kiểm mã mời), chặn nâng phiên ẩn danh, `protect_profile_fields` (admin cuối cùng); RPC `check_invite`, `create_invite`, `revoke_invite`, `touch_last_seen` | 1 |
+| [`003_spaces.sql`](migrations/003_spaces.sql) | `spaces`, `space_secrets`, `space_grants`, `unlock_attempts`, `space_members`, `items`, `links`; `can_view_space` / `can_view_item` / `can_edit_*`; RPC `unlock_space`, `set_space_password`, `publish_space`, `reorder_items`, `reorder_spaces`; job dọn `cleanup_access_data` (pg_cron) | 1 |
+| [`004_files.sql`](migrations/004_files.sql) | Hàm quyền file R2 (D-28): `readable_content_objects`, `can_write_content_object`, `can_delete_content_object`, `can_write_public_media` | 1 |
+| [`005_link_items.sql`](migrations/005_link_items.sql) | RPC `save_link_item` (mục + dòng `links` trong một transaction) | 1 |
+| [`006_space_access_inline.sql`](migrations/006_space_access_inline.sql) | Viết lại `space_access`, bỏ `space_public_json` (PostgREST coi nhầm là cột tính) | 1 |
+| [`007_quizzes.sql`](migrations/007_quizzes.sql) | `quizzes`, `quiz_sections`, `questions`; trigger tự tạo `quizzes` cho mục quiz, kiểm ràng buộc kiểu câu, đếm `question_count`; cột `flags` không đọc thẳng được; RPC `get_quiz`, `export_quiz`, `import_quiz`, `save_quiz_settings`, `save_section`, `delete_section`, `reorder_sections`, `save_question`, `delete_questions`, `move_questions`, `reorder_questions`, `set_question_tags`, `clear_question_flags` | 2 |
+| [`008_import_source.sql`](migrations/008_import_source.sql) | `import_quiz` ghi thêm nguồn lần nhập (`via`, `template`, `templateVersion` từ `p_payload.source`) vào `quizzes.source`; hàm cũ đổi tên thành `import_quiz_core` (không cấp quyền gọi thẳng) | 3 |
+| [`009_lessons_files.sql`](migrations/009_lessons_files.sql) | `lessons` (1–1 mục lesson, trigger tự tạo), `item_files` (mục pdf / html), `assets` (ảnh của không gian, `asset:<name>`); trigger kiểm loại mục, đường dẫn R2 khớp `{space_id}/{item_id \| _shared}/…`, mime, kích thước; chỉ đọc thẳng được, ghi qua RPC `get_lesson`, `save_lesson`, `set_item_file`, `register_asset`, `rename_asset`, `delete_assets`. Hàm quyền R2 của 004 giữ nguyên | 4 |
+| [`010_progress.sql`](migrations/010_progress.sql) | Tiến độ học: `attempts`, `question_stats`, `lesson_progress` (chỉ đọc qua RLS chủ sở hữu hoặc admin, ghi qua RPC, xoá tài khoản là xoá theo); RPC `submit_attempt` (chấm lại ở server, idempotent theo `client_id`), `my_quiz_summary`, `my_wrong_questions`, `toggle_flag`, `reset_my_wrong`, `delete_my_progress`, `import_guest_progress`, `save_lesson_progress`, `my_lesson_progress`, `my_progress`, `user_progress`, `my_space_progress`, `quiz_stats`; giới hạn ≤ 2000 câu / lượt, ≤ 30 lượt mới / phút, ≤ 20 lượt dở / người; job pg_cron `studyvault-cleanup-progress` dọn lượt dở quá 30 ngày | 5 |
+| [`011_editor_members.sql`](migrations/011_editor_members.sql) | Vai trò editor + mức `restricted` (D-36): hàm `is_editor`, `can_manage_space`, thay `can_create_space` / `can_edit_space` (editor chủ hoặc cùng sửa); policy `spaces_select` / `items_select` có nhánh editor, `spaces_delete` và `space_grants_delete` theo `can_manage_space`, `space_grants_select` thêm người quản lý; trigger `check_space_row` thay bản 003 (ép `owner_id`, chặn `owner_id` / `sort_order` / `deleted_at`, cột truy cập chỉ người quản lý); `set_space_password`, `publish_space` theo `can_manage_space`; RPC `list_editable_spaces`, `list_space_members`, `add_space_member`, `set_space_member_role`, `remove_space_member`; cột `invite_codes.space_id` + `create_invite` 5 tham số (bản 4 tham số giữ, gọi bản 5) + trigger `invite_redemptions_join_space` | 6 |
+| [`012_import_history.sql`](migrations/012_import_history.sql) | Lịch sử nhập + hoàn tác (D-37): bảng `import_runs` (chỉ người sửa được mục đọc, không đọc thẳng cột `snapshot`, ghi qua RPC), `prompt_overrides` (mẫu prompt admin sửa trong web; mọi tài khoản thật đọc, chỉ admin ghi); `import_quiz` ghi thêm một lần nhập (ảnh chụp ≤ 8 MB trước khi ghi); `save_lesson` cũ đổi tên thành `save_lesson_core` (không cấp quyền gọi thẳng), `save_lesson` mới ghi lần nhập khi `source.via = 'ai-paste'`; kết quả chỉ thêm `run_id` khi gửi `source.returnRunId = true`; RPC `list_import_runs`, `undo_import_run`; hàm `prune_import_runs` (job pg_cron ở [`proposals/012b_prune_imports.sql`](proposals/012b_prune_imports.sql), chờ chủ dự án duyệt) | 6 |
+| [`013_srs.sql`](migrations/013_srs.sql) | Ôn tập ngắt quãng (D-38): cột `srs_ease`, `srs_interval_days`, `srs_reps` của `question_stats` (`due_at` có từ 010), trigger `question_stats_srs` (SM-2 chấm nhị phân khi `correct` / `wrong` tăng; ôn sớm không tiến), index một phần `(user_id, due_at)`; RPC `my_due_summary`, `my_due_questions`, `my_review_status` (chỉ tài khoản thật, bỏ mục / không gian đã xoá mềm); `progress_normalize_text` dùng tập khoảng trắng tường minh và `lower(... collate "und-x-icu")`, `progress_grade` viết lại với phép thử bỏ trống cùng tập (chấm `short_text` không phụ thuộc locale, khớp client; cần Postgres có ICU); trigger `questions_short_text_check` từ chối đáp án `short_text` chuẩn hoá ra rỗng. Đề xuất chờ duyệt: [`proposals/013b_srs_backfill.sql`](proposals/013b_srs_backfill.sql) | 6 |
+| [`014_annotations.sql`](migrations/014_annotations.sql) | Dấu trang / tô sáng / ghi chú / nét vẽ (D-39): bảng `annotations` riêng tư tuyệt đối (RLS chủ sở hữu + `is_account()` + `can_view_item`, admin không đọc của người khác; ghi thẳng theo cột, xoá thẳng dòng còn thấy); trigger `check_annotation_row` (chỉ mục lesson / pdf, hình dạng `anchor` qua `annotation_anchor_reason`, `ink` chỉ pdf, ≤ 2000 dòng mỗi (người, mục), `user_id` / `item_id` không đổi); RPC `my_annotations` (đường đọc chính: kiểm quyền một lần mỗi mục thay vì mỗi dòng như policy), `my_bookmarks`, `delete_my_annotations` (xoá được cả dòng đã ẩn vì mất quyền) | 6 |
 
 Kiểm tra đã chạy tới đâu: `npm run db -- status`, hoặc `select * from public.app_migrations order by id;`.
 
@@ -240,9 +253,66 @@ Bản self-host không có trang cài đặt Auth trong Studio. Mọi cài đặ
 
 SMTP: để giá trị giả mặc định. Xác nhận email đã tắt, nên MVP không gửi mail. Khi cần thì điền `SMTP_*` bằng dịch vụ thật (ví dụ Resend) ở Phase 6.
 
-## 4. Edge Functions và admin đầu tiên
+## 4. Edge Functions, file R2 và admin đầu tiên
 
-Có từ Phase 1 (`admin-users`, cách phong admin đầu tiên). Function nằm ở `~/workspace/studyvault/supabase-project/volumes/functions/<tên>/index.ts`. Chép mã vào đó rồi chạy `sh run.sh restart functions`; đổi biến môi trường thì dùng `recreate functions`. Phần chi tiết sẽ viết khi làm Phase 1.
+### 4.1 Edge Functions
+
+| Function | Làm gì |
+| --- | --- |
+| `admin-users` | Admin tạo / sửa / khoá / đặt lại mật khẩu / xoá tài khoản (kiểm `is_admin()` bằng JWT người gọi rồi mới dùng `service_role`) |
+| `files` | Ký URL R2: `sign-download`, `sign-upload`, `delete`. Quyền do hàm Postgres trong `004_files.sql` quyết, gọi bằng JWT người gọi |
+
+Mã nằm ở [`functions/`](functions/) (`_shared/` dùng chung). Triển khai từ máy dev:
+
+```bash
+npm run functions:deploy   # chép functions/ vào volumes/functions trên VPS, đẩy lớp phủ, tạo lại container functions
+```
+
+Bản self-host chạy `VERIFY_JWT=false`: mỗi function tự chuyển JWT của người gọi sang PostgREST, nên RLS và hàm quyền vẫn là nơi quyết định.
+
+### 4.2 File trên Cloudflare R2 (D-28)
+
+Mọi object nằm dưới tiền tố `studyvault/` (`content/` riêng tư, `public/` công khai). **Không ghi ra gốc bucket, không đụng thư mục của dự án khác trong cùng bucket.**
+
+1. Biến trong `.env` trên VPS (chmod 600; lớp phủ chuyển chúng vào container `functions`):
+
+   ```bash
+   STUDYVAULT_R2_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com
+   STUDYVAULT_R2_BUCKET=<tên bucket>
+   STUDYVAULT_R2_ACCESS_KEY_ID=<access key>
+   STUDYVAULT_R2_SECRET_ACCESS_KEY=<secret key>
+   ```
+
+   Lớp phủ đặt sẵn `R2_PREFIX=studyvault/` và `FILES_BASE_URL=https://stvfiles.daongochuy.qzz.io`. Đổi biến thì chạy lại `npm run functions:deploy` (tạo lại container).
+
+2. Worker [`../workers/files/`](../workers/files/) (`studyvault-files`, CLI `cf`, tên miền `stvfiles.daongochuy.qzz.io`): chuyển request đã ký sang R2 kèm CORS (khoá R2 không có quyền đặt CORS cho bucket) và phục vụ `/public/*` có cache. Triển khai:
+
+   ```bash
+   cd workers/files && npm ci
+   # secrets.json (không commit, xoá ngay sau khi dùng):
+   # {"R2_ENDPOINT":"...","R2_BUCKET":"...","R2_ACCESS_KEY_ID":"...","R2_SECRET_ACCESS_KEY":"..."}
+   npx cf deploy --secrets-file secrets.json
+   ```
+
+   Đổi tên miền frontend thì sửa `ALLOWED_ORIGINS` trong `cloudflare.config.ts` (và danh sách tương tự trong `functions/_shared/http.ts`) rồi deploy lại cả hai.
+
+3. CSP trong `netlify.toml` đã có `https://stvfiles.daongochuy.qzz.io` ở `img-src`, `media-src`, `connect-src`, `frame-src`.
+
+### 4.3 Admin đầu tiên (P1-08)
+
+Chưa có admin thì `/admin/invites` chưa dùng được, nên mã mời đầu tiên tạo bằng SQL (role `postgres`, không qua RLS):
+
+```bash
+npm run db -- sql "insert into public.invite_codes (code, role, max_uses, note, expires_at) values ('ADMINBOOTSTRAP', 'member', 1, 'admin đầu tiên', now() + interval '1 day') returning code"
+```
+
+`code` phải khớp `^[A-Z2-7]{12}$`: thay `ADMINBOOTSTRAP` bằng 12 ký tự A–Z / 2–7 tự chọn. Mở `/signup?code=<mã>`, đăng ký, rồi:
+
+```bash
+npm run db -- sql "update public.profiles set role = 'admin' where email = '<email vừa đăng ký>'"
+```
+
+Từ đó tạo tài khoản ở `/admin/users` (đặt `provisioned_by = 'admin'`) hoặc bằng mã mời. **Không** dùng nút Add user của Studio: không có `provisioned_by` nên trigger từ chối.
 
 ## 5. Biến môi trường
 

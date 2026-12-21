@@ -1,0 +1,307 @@
+// Edge Function `admin-users` (P1-06): tạo / khoá / xoá tài khoản bằng service_role.
+// Người gọi phải là admin (is_admin() tính bằng chính JWT của họ). Luật "không hạ / khoá / xoá
+// admin cuối cùng" nằm ở trigger protect_profile_fields, áp cả cho service_role.
+//
+// POST { action: 'list' }
+// POST { action: 'create', email, password, display_name, role }
+// POST { action: 'update', id, role?, disabled?, display_name? }
+// POST { action: 'reset-password', id, password }
+// POST { action: 'delete', id }
+// POST { action: 'capabilities' }                     → { smtp } (P6-06, D-48)
+// POST { action: 'invite', email, display_name, role, space_id?, delivery? }
+// POST { action: 'send-link', email, delivery? }       → gửi lại / lấy lại liên kết đặt mật khẩu
+//   delivery 'email' (cần SMTP_CONFIGURED=true) → { delivery: 'email' }
+//   delivery 'link'                             → { delivery: 'link', link } để admin tự gửi
+import {
+  callerClient,
+  corsHeaders,
+  HttpError,
+  json,
+  readJson,
+  serve,
+  serviceClient,
+} from '../_shared/http.ts';
+
+const ROLES = ['member', 'editor', 'admin'] as const;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Khoá = ban rất dài trong Auth + profiles.disabled (is_account() mất quyền ngay cả khi JWT còn hạn).
+const BAN_FOREVER = '876000h';
+const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+// Chủ dự án đặt SMTP_CONFIGURED=true trong env của edge-functions khi GoTrue đã có SMTP thật
+// (checklist trong deployment-and-ops). Chưa đặt: chỉ cho lấy liên kết để admin tự gửi.
+const SMTP_CONFIGURED = Deno.env.get('SMTP_CONFIGURED') === 'true';
+const DEFAULT_SITE = (
+  Deno.env.get('STUDYVAULT_SITE_URL') ?? 'https://studyvault.daongochuy.qzz.io'
+).replace(/\/+$/, '');
+
+function str(v: unknown, code: string, max = 200): string {
+  if (typeof v !== 'string' || v.trim() === '' || v.length > max) throw new HttpError(400, code);
+  return v.trim();
+}
+function password(v: unknown): string {
+  if (typeof v !== 'string' || v.length < 8 || v.length > 72)
+    throw new HttpError(400, 'weak_password');
+  return v;
+}
+function id(v: unknown): string {
+  if (typeof v !== 'string' || !UUID.test(v)) throw new HttpError(400, 'invalid_id');
+  return v;
+}
+function email(v: unknown): string {
+  const e = str(v, 'invalid_email', 254).toLowerCase();
+  if (!EMAIL.test(e)) throw new HttpError(400, 'invalid_email');
+  return e;
+}
+function delivery(v: unknown): 'email' | 'link' {
+  const d = v ?? (SMTP_CONFIGURED ? 'email' : 'link');
+  if (d !== 'email' && d !== 'link') throw new HttpError(400, 'invalid_delivery');
+  if (d === 'email' && !SMTP_CONFIGURED) throw new HttpError(409, 'smtp_not_configured');
+  return d;
+}
+/** Trang /welcome của đúng frontend đang gọi (Deploy Preview, localhost) nếu origin nằm trong
+ *  danh sách CORS; còn lại về tên miền chính. GoTrue vẫn kiểm lại với URI allow list của nó. */
+function welcomeUrl(req: Request): string {
+  const origin = corsHeaders(req)['access-control-allow-origin'];
+  return `${origin ?? DEFAULT_SITE}/welcome`;
+}
+function role(v: unknown): (typeof ROLES)[number] {
+  if (!ROLES.includes(v as (typeof ROLES)[number])) throw new HttpError(400, 'invalid_role');
+  return v as (typeof ROLES)[number];
+}
+
+/** Lỗi Postgres từ trigger (last_admin…) đi qua GoTrue / PostgREST: dịch thành mã ngắn. */
+function dbError(e: { message?: string } | null): never {
+  const msg = e?.message ?? '';
+  if (msg.includes('last_admin')) throw new HttpError(409, 'last_admin');
+  if (/already (been )?registered|already exists/i.test(msg))
+    throw new HttpError(409, 'email_exists');
+  const status = (e as { status?: number } | null)?.status;
+  if (status === 429 || /rate limit|you can only request/i.test(msg))
+    throw new HttpError(429, 'rate_limited');
+  if (status === 404 || /user not found/i.test(msg)) throw new HttpError(404, 'user_not_found');
+  console.error('[admin-users]', msg);
+  throw new HttpError(500, 'internal');
+}
+
+type Svc = ReturnType<typeof serviceClient>;
+
+/** Liên kết đặt mật khẩu (loại recovery, về /welcome): gửi email qua GoTrue hoặc trả về để copy.
+ *  Lỗi gửi email trả về mã thay vì ném, để `invite` lùi về liên kết khi tài khoản đã tạo xong. */
+async function welcomeLink(
+  svc: Svc,
+  req: Request,
+  to: string,
+  how: 'email' | 'link',
+): Promise<{ delivery: 'email' } | { delivery: 'link'; link: string }> {
+  const redirectTo = welcomeUrl(req);
+  if (how === 'email') {
+    // Gọi bằng service_role nên GoTrue bỏ qua captcha; vẫn chịu giới hạn gửi email của GoTrue.
+    const { error } = await svc.auth.resetPasswordForEmail(to, { redirectTo });
+    if (error) dbError(error);
+    return { delivery: 'email' };
+  }
+  const { data, error } = await svc.auth.admin.generateLink({
+    type: 'recovery',
+    email: to,
+    options: { redirectTo },
+  });
+  if (error) dbError(error);
+  const link = data.properties?.action_link;
+  if (!link) throw new HttpError(500, 'internal');
+  return { delivery: 'link', link };
+}
+
+serve('admin-users', async (req) => {
+  const body = await readJson(req);
+  const caller = callerClient(req);
+  const { data: isAdmin, error: authError } = await caller.rpc('is_admin');
+  if (authError) throw new HttpError(401, 'unauthorized');
+  if (isAdmin !== true) throw new HttpError(403, 'forbidden');
+  const svc = serviceClient();
+
+  switch (body.action) {
+    case 'list': {
+      const users: Array<Record<string, unknown>> = [];
+      for (let page = 1; page <= 20; page++) {
+        const { data, error } = await svc.auth.admin.listUsers({ page, perPage: 500 });
+        if (error) dbError(error);
+        users.push(...data.users.filter((u) => !u.is_anonymous));
+        if (data.users.length < 500) break;
+      }
+      const { data: profiles, error } = await svc
+        .from('profiles')
+        .select('id, display_name, role, disabled, last_seen_at, created_at');
+      if (error) dbError(error);
+      const { data: redemptions } = await svc.from('invite_redemptions').select('user_id, code');
+      const byId = new Map((profiles ?? []).map((p) => [p.id, p]));
+      const codes = new Map((redemptions ?? []).map((r) => [r.user_id, r.code]));
+      return json(req, {
+        users: users
+          .filter((u) => byId.has(u.id as string))
+          .map((u) => {
+            const p = byId.get(u.id as string)!;
+            return {
+              id: u.id,
+              email: u.email ?? null,
+              display_name: p.display_name,
+              role: p.role,
+              disabled: p.disabled,
+              created_at: p.created_at,
+              last_seen_at: p.last_seen_at,
+              last_sign_in_at: u.last_sign_in_at ?? null,
+              invite_code: codes.get(u.id as string) ?? null,
+            };
+          }),
+      });
+    }
+
+    case 'create': {
+      const email = str(body.email, 'invalid_email', 254).toLowerCase();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new HttpError(400, 'invalid_email');
+      const r = role(body.role ?? 'member');
+      const { data, error } = await svc.auth.admin.createUser({
+        email,
+        password: password(body.password),
+        email_confirm: true,
+        user_metadata: { display_name: str(body.display_name, 'invalid_name', 80) },
+        // Client không ghi được app_metadata: trigger handle_new_user dựa vào đây để cho qua.
+        app_metadata: { provisioned_by: 'admin', initial_role: r === 'admin' ? 'member' : r },
+      });
+      if (error) dbError(error);
+      if (r === 'admin') {
+        const { error: e2 } = await svc
+          .from('profiles')
+          .update({ role: 'admin' })
+          .eq('id', data.user.id);
+        if (e2) dbError(e2);
+      }
+      return json(req, { id: data.user.id });
+    }
+
+    case 'update': {
+      const uid = id(body.id);
+      const patch: Record<string, unknown> = {};
+      if (body.role !== undefined) patch.role = role(body.role);
+      if (body.disabled !== undefined) {
+        if (typeof body.disabled !== 'boolean') throw new HttpError(400, 'invalid_disabled');
+        patch.disabled = body.disabled;
+      }
+      if (body.display_name !== undefined)
+        patch.display_name = str(body.display_name, 'invalid_name', 80);
+      if (Object.keys(patch).length === 0) throw new HttpError(400, 'nothing_to_update');
+      // Profile trước: trigger chặn hạ / khoá admin cuối cùng thì dừng luôn, chưa ban.
+      const { error } = await svc.from('profiles').update(patch).eq('id', uid);
+      if (error) dbError(error);
+      if (typeof patch.disabled === 'boolean') {
+        const { error: e2 } = await svc.auth.admin.updateUserById(uid, {
+          ban_duration: patch.disabled ? BAN_FOREVER : 'none',
+        });
+        if (e2) dbError(e2);
+      }
+      return json(req, { ok: true });
+    }
+
+    case 'reset-password': {
+      const { error } = await svc.auth.admin.updateUserById(id(body.id), {
+        password: password(body.password),
+      });
+      if (error) dbError(error);
+      return json(req, { ok: true });
+    }
+
+    case 'delete': {
+      const uid = id(body.id);
+      // GoTrue nuốt lỗi của trigger protect_profile_fields (xoá cascade sang profiles) thành
+      // "Database error deleting user" chung chung, nên kiểm trước để trả last_admin rõ ràng.
+      // Trigger vẫn là chốt chặn thật (có khoá advisory chống hai lệnh xoá chạy song song).
+      const { data: target, error: e1 } = await svc
+        .from('profiles')
+        .select('role, disabled')
+        .eq('id', uid)
+        .maybeSingle();
+      if (e1) dbError(e1);
+      if (target?.role === 'admin' && target.disabled === false) {
+        const { count, error: e2 } = await svc
+          .from('profiles')
+          .select('id', { count: 'exact', head: true })
+          .eq('role', 'admin')
+          .eq('disabled', false)
+          .neq('id', uid);
+        if (e2) dbError(e2);
+        if (!count) throw new HttpError(409, 'last_admin');
+      }
+      const { error } = await svc.auth.admin.deleteUser(uid);
+      if (error) dbError(error);
+      return json(req, { ok: true });
+    }
+
+    case 'capabilities':
+      return json(req, { smtp: SMTP_CONFIGURED });
+
+    case 'invite': {
+      // Đường "admin cấp" (D-18): app_metadata.provisioned_by nên handle_new_user cho qua mà không
+      // cần mã mời, chạy được cả khi tạm dừng đăng ký. Không đặt mật khẩu: người được mời tự đặt ở
+      // /welcome qua liên kết. user_metadata.sv_welcome chỉ để mẫu email chọn lời "mời" (D-48).
+      const to = email(body.email);
+      const name = str(body.display_name, 'invalid_name', 80);
+      const r = role(body.role ?? 'member');
+      const how = delivery(body.delivery);
+      const spaceId = body.space_id == null ? null : id(body.space_id);
+      if (spaceId) {
+        // Kiểm trước khi tạo tài khoản để không gian sai không để lại tài khoản mồ côi.
+        const { data: space, error } = await svc
+          .from('spaces')
+          .select('id')
+          .eq('id', spaceId)
+          .maybeSingle();
+        if (error) dbError(error);
+        if (!space) throw new HttpError(404, 'not_found');
+      }
+      const { data, error } = await svc.auth.admin.createUser({
+        email: to,
+        email_confirm: true,
+        user_metadata: { display_name: name, sv_welcome: true },
+        app_metadata: { provisioned_by: 'admin', initial_role: r === 'admin' ? 'member' : r },
+      });
+      if (error) dbError(error);
+      const uid = data.user.id;
+      try {
+        if (r === 'admin') {
+          const { error: e2 } = await svc.from('profiles').update({ role: 'admin' }).eq('id', uid);
+          if (e2) dbError(e2);
+        }
+        if (spaceId) {
+          const { error: e3 } = await svc
+            .from('space_members')
+            .upsert(
+              { space_id: spaceId, user_id: uid, role: 'viewer' },
+              { onConflict: 'space_id,user_id', ignoreDuplicates: true },
+            );
+          if (e3) dbError(e3);
+        }
+      } catch (e) {
+        // Chưa gửi gì cho ai: gỡ tài khoản vừa tạo để admin thử lại sạch sẽ.
+        await svc.auth.admin.deleteUser(uid).catch(() => undefined);
+        throw e;
+      }
+      try {
+        return json(req, { id: uid, ...(await welcomeLink(svc, req, to, how)) });
+      } catch (e) {
+        // Tài khoản đã có; gửi email hỏng (giới hạn gửi, SMTP lỗi) thì đưa liên kết để admin tự gửi.
+        if (how !== 'email') throw e;
+        const code = e instanceof HttpError ? e.code : 'email_failed';
+        const fallback = await welcomeLink(svc, req, to, 'link');
+        return json(req, { id: uid, ...fallback, email_error: code });
+      }
+    }
+
+    case 'send-link': {
+      // Liên kết recovery hết hạn sau GOTRUE_MAILER_OTP_EXP (mặc định 1 giờ): admin lấy lại cái mới.
+      const to = email(body.email);
+      return json(req, await welcomeLink(svc, req, to, delivery(body.delivery)));
+    }
+
+    default:
+      throw new HttpError(400, 'unknown_action');
+  }
+});
