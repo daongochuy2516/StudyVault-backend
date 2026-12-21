@@ -178,8 +178,11 @@ select is(tests.embed('la', '[{"item":"qa","section":"p1","number":12}]') -> 0,
     'answer', 'b',
     'explanation_md', 'Vì **hai**.',
     'section_title', 'Phần 1',
-    'number', 12),
-  'Câu tìm thấy: đủ trường, có đáp án + giải thích (như get_quiz), không có flags');
+    'number', 12,
+    'checkable', true,
+    'learner_hidden', false,
+    'assets', '[]'::jsonb),
+  'Câu tìm thấy: đủ trường, có đáp án + giải thích (như get_quiz), checkable / learner_hidden / assets (023), không có flags');
 select is(tests.embed('la', '[{"item":"qa","section":"p1","number":13}]') -> 0 -> 'answer',
   '["Hà Nội","Ha Noi"]'::jsonb, 'short_text: đáp án là mảng chuỗi');
 select is(tests.embed('la', '[{"item":" QA ","section":"P1","number":12}]') -> 0 -> 'ref',
@@ -397,6 +400,79 @@ select is(tests.embed('la', '[{"item":"qa","section":"p1","number":12,"extra":{"
 select is(jsonb_array_length(tests.embed('la',
     '[{"item":"qa","section":"p1","number":12},{"item":"qa","section":"p1","number":12}]')), 2,
   'Tham chiếu trùng → mỗi tham chiếu một phần tử');
+reset role;
+
+-- 023: quiz kín (chỉ thi) → missing với người không sửa được; người sửa được vẫn thấy ----------
+
+insert into tests.id (name) values ('qs'), ('ss'), ('xs');
+insert into public.items (id, space_id, type, slug, title, status) values
+  (tests.id('qs'), tests.id('A'), 'quiz', 'quiz-kin', 'Quiz kín', 'published');
+update public.quizzes set settings = '{"modes":["exam"]}' where item_id = tests.id('qs');
+insert into public.quiz_sections (id, quiz_id, key, title) values
+  (tests.id('ss'), tests.id('qs'), 'p1', 'Phần kín');
+insert into public.questions (id, section_id, number, type, stem_md, options, answer, explanation_md)
+values (tests.id('xs'), tests.id('ss'), 1, 'single', 'Câu kín',
+        '[{"id":"a","md":"A"},{"id":"b","md":"B"}]', '"b"', 'Lời giải kín');
+
+select tests.login('visitor');
+select is(tests.embed('la', '[{"item":"quiz-kin","section":"p1","number":1}]') -> 0,
+  '{"ref":{"item":"quiz-kin","section":"p1","number":1},"missing":true}'::jsonb,
+  'Khách: tham chiếu vào quiz kín → missing (không lộ đáp án)');
+reset role;
+
+select tests.login('member');
+select is(tests.embed('la', '[{"item":"quiz-kin","section":"p1","number":1}]') -> 0 -> 'missing',
+  'true'::jsonb, 'Thành viên: quiz kín → missing');
+select is(tests.embed('la', '[{"item":"qa","section":"p1","number":12}]') -> 0 -> 'checkable',
+  'true'::jsonb, 'Quiz cho luyện tập: checkable = true');
+reset role;
+
+select tests.login('owner');
+select is(tests.embed('la', '[{"item":"quiz-kin","section":"p1","number":1}]') -> 0 -> 'answer',
+  '"b"'::jsonb, 'Người sửa được: thấy câu của quiz kín kèm đáp án');
+select is(tests.embed('la', '[{"item":"quiz-kin","section":"p1","number":1}]') -> 0 -> 'checkable',
+  'true'::jsonb, 'Người sửa được: câu quiz kín checkable (bỏ qua điều kiện luyện tập)');
+reset role;
+
+update public.quizzes set settings = '{"modes":["exam","practice"]}' where item_id = tests.id('qs');
+select tests.login('visitor');
+select is(tests.embed('la', '[{"item":"quiz-kin","section":"p1","number":1}]') -> 0 -> 'id',
+  to_jsonb(tests.id('xs')), 'Mở lại luyện tập → khách thấy câu');
+reset role;
+
+-- 023: ảnh đề + phương án đi kèm câu nhúng (không kèm ảnh lời giải); learner_hidden cho người sửa --
+
+insert into tests.id (name) values ('xi');
+insert into public.assets (space_id, item_id, name, storage_path, mime, size_bytes) values
+  (tests.id('A'), tests.id('qa'), 'stem-img',
+   tests.id('A')::text || '/' || tests.id('qa')::text || '/stem-img.png', 'image/png', 10),
+  (tests.id('A'), tests.id('qa'), 'opt-img',
+   tests.id('A')::text || '/' || tests.id('qa')::text || '/opt-img.png', 'image/png', 10),
+  (tests.id('A'), tests.id('qa'), 'expl-img',
+   tests.id('A')::text || '/' || tests.id('qa')::text || '/expl-img.png', 'image/png', 10);
+insert into public.questions (id, section_id, number, type, stem_md, options, answer, explanation_md)
+values (tests.id('xi'), tests.id('sa1'), 50, 'single', 'Hình: ![](asset:stem-img)',
+        '[{"id":"a","md":"![](asset:opt-img)"},{"id":"b","md":"B"}]', '"a"',
+        'Xem ![](asset:expl-img)');
+update public.quizzes set settings = '{"modes":["exam"]}' where item_id = tests.id('qs');
+
+select tests.login('visitor');
+select is((select array_agg(e ->> 'name' order by e ->> 'name')
+           from jsonb_array_elements(
+             tests.embed('la', '[{"item":"qa","section":"p1","number":50}]') -> 0 -> 'assets') e),
+  array['opt-img', 'stem-img'],
+  'Khách: câu nhúng kèm ảnh đề + phương án, không kèm ảnh lời giải');
+select ok(tests.embed('la', '[{"item":"qa","section":"p1","number":50}]') -> 0 -> 'assets' -> 0
+          ? 'storage_path', 'Ảnh có storage_path để ký URL');
+select is(tests.embed('la', '[{"item":"qa","section":"p1","number":12}]') -> 0 -> 'learner_hidden',
+  'false'::jsonb, 'Quiz cho luyện tập: learner_hidden false');
+reset role;
+
+select tests.login('owner');
+select is(tests.embed('la', '[{"item":"quiz-kin","section":"p1","number":1}]') -> 0 -> 'learner_hidden',
+  'true'::jsonb, 'Người sửa được: câu quiz kín có learner_hidden true');
+select is(tests.embed('la', '[{"item":"qd","section":"p1","number":1}]') -> 0 -> 'missing',
+  'true'::jsonb, 'Slug không tồn tại vẫn missing với người sửa được');
 reset role;
 
 select * from finish();

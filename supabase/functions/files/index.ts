@@ -3,7 +3,9 @@
 // Được phép thì ký URL R2 ngắn hạn, trả về dạng https://stvfiles.../o/<key>?X-Amz-... (Worker
 // chuyển tiếp và gắn CORS). Mọi key nằm dưới R2_PREFIX ('studyvault/'), không bao giờ ở gốc bucket.
 //
-// POST { action: 'sign-download', paths: string[], download?: string }
+// POST { action: 'sign-download', paths: string[], download?: string,
+//        exam?: { session_id: uuid, secret?: 64 hex } }   exam (024): ký thêm ảnh lời giải mà phiên
+//   thi đã nộp mở được (readable_exam_assets, cùng JWT người gọi); không có exam thì như cũ.
 // POST { action: 'sign-upload', area: 'content' | 'public', path, contentType, size }
 // POST { action: 'delete', area: 'content' | 'public', paths: string[] }
 // POST { action: 'copy', area: 'content' | 'public', pairs: { from, to }[] }   (nhân bản, D-44)
@@ -55,6 +57,36 @@ function paths(v: unknown, max: number): string[] {
     throw new HttpError(400, 'invalid_paths');
   if (!v.every(validPath)) throw new HttpError(400, 'invalid_path');
   return [...new Set(v as string[])];
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SECRET = /^[0-9a-f]{64}$/i;
+
+interface ExamContext {
+  session_id: string;
+  secret: string | null;
+}
+
+/** Khoá exam của sign-download: không có (undefined / null) → null; có thì phải đúng dạng
+ *  { session_id: uuid, secret?: 64 hex | null } (khách gửi bí mật, tài khoản không), không khoá lạ. */
+function examContext(v: unknown): ExamContext | null {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== 'object' || Array.isArray(v)) throw new HttpError(400, 'invalid_exam');
+  const o = v as Record<string, unknown>;
+  if (Object.keys(o).some((k) => k !== 'session_id' && k !== 'secret'))
+    throw new HttpError(400, 'invalid_exam');
+  if (typeof o.session_id !== 'string' || !UUID.test(o.session_id))
+    throw new HttpError(400, 'invalid_exam');
+  if (o.secret !== undefined && o.secret !== null) {
+    if (typeof o.secret !== 'string' || !SECRET.test(o.secret))
+      throw new HttpError(400, 'invalid_exam');
+  }
+  return { session_id: o.session_id, secret: typeof o.secret === 'string' ? o.secret : null };
+}
+
+/** Mảng chuỗi từ kết quả RPC text[] (khác dạng → rỗng). */
+function stringList(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
 }
 
 interface CopyPair {
@@ -144,9 +176,23 @@ serve('files', async (req) => {
   switch (body.action) {
     case 'sign-download': {
       const list = paths(body.paths, 200);
+      const exam = examContext(body.exam);
       const { data, error } = await db.rpc('readable_content_objects', { p_paths: list });
       if (error) throw new HttpError(401, 'unauthorized');
-      const readable = (data ?? []) as string[];
+      const readable = new Set(stringList(data));
+      // Ảnh lời giải mở nhờ phiên thi đã nộp (024): hợp với phần đọc được bình thường. Phiên sai /
+      // chưa nộp / công tắc tắt → RPC trả rỗng; lỗi gọi RPC cũng chỉ bỏ phần này.
+      if (exam) {
+        const rest = list.filter((p) => !readable.has(p));
+        if (rest.length > 0) {
+          const r = await db.rpc('readable_exam_assets', {
+            p_session_id: exam.session_id,
+            p_secret: exam.secret,
+            p_paths: rest,
+          });
+          if (!r.error) for (const p of stringList(r.data)) if (rest.includes(p)) readable.add(p);
+        }
+      }
       const download = typeof body.download === 'string' ? body.download : undefined;
       const urls: Record<string, string> = {};
       for (const p of readable) urls[p] = await presign('content', p, 'GET', 3600, { download });

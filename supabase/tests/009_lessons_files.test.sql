@@ -748,7 +748,8 @@ select is(tests.setf('f_w', '{"x":1}'), 'invalid_input:unknown_key:x', 'set_item
 select is(tests.setf('f_w', '"a"'), 'invalid_input:not_object', 'set_item_file: không phải object');
 select is(tests.setf('h_w', '{"allow_download":true}'), 'ok', 'set_item_file: sửa thuộc tính mục html đã có file');
 select is(tests.setf('l_w', tests.pdf('l_w', 'a1.pdf')), 'item_type_mismatch', 'set_item_file trên mục lesson');
-select is(tests.setf('q_w', '{"allow_download":true}'), 'item_type_mismatch', 'set_item_file trên mục quiz');
+select is(tests.setf('q_w', '{"allow_download":true}'), 'invalid_input:storage_path',
+  'set_item_file trên mục quiz chưa có đề PDF (024 cho quiz gắn đề): thiếu storage_path');
 select is(tests.reason(format('select public.set_item_file(%L, %L::jsonb)', gen_random_uuid(), '{}')),
   'not_found', 'set_item_file id không có = not_found');
 select is((tests.file('f_w')).storage_path, tests.path('pub', 'f_w', 'a2-de-thi-v2.pdf'), 'Lần gọi lỗi không đổi file');

@@ -958,7 +958,7 @@ values (tests.uid('member'), (select item_q from tests.sp where name = 'o_public
 
 select tests.login('editor_owner');
 select is(tests.json(format('select public.quiz_stats(%L)', (select item_q from tests.sp where name = 'o_public_pub')))
-            - 'top_wrong' - 'quiz_id' - 'avg_score_pct',
+            - 'top_wrong' - 'quiz_id' - 'avg_score_pct' - 'exam_flags',
   '{"attempts": 1, "users": 1, "takers": []}'::jsonb,
   'quiz_stats: biên tập viên nhận số liệu gộp, không có danh sách người làm');
 select throws_ok(format('select public.quiz_stats(%L)', (select item_q from tests.sp where name = 'c_public_pub')),

@@ -995,7 +995,7 @@ insert into tests.res values ('st', tests.call(format('select public.quiz_stats(
 select is(tests.reason(format('select public.quiz_stats(%L)', gen_random_uuid())), 'not_found:',
   'Admin: quiz_stats quiz không tồn tại: not_found');
 reset role;
-select is((select v - 'top_wrong' - 'takers' from tests.res where name = 'st'),
+select is((select v - 'top_wrong' - 'takers' - 'exam_flags' from tests.res where name = 'st'),
   jsonb_build_object('quiz_id', tests.id('Q'), 'attempts', 4, 'users', 2, 'avg_score_pct', 44),
   'quiz_stats: 4 lượt nộp, 2 người, trung bình (50 + 100 + 25 + 0) / 4 = 44');
 select is((select v #> '{top_wrong,0}' from tests.res where name = 'st'),

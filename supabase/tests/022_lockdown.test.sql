@@ -333,9 +333,16 @@ select is(tests.err(format('select public.duplicate_space(%L, %L, %L)', tests.id
   'forbidden', 'Người cùng sửa: duplicate_space forbidden (bản sao sẽ thuộc họ)');
 select is(tests.err(format('select public.duplicate_item(%L, %L, %L, %L)', tests.id('d1'), tests.id('S2'), 'd1', 'D1')),
   'forbidden', 'Người cùng sửa: duplicate_item mục nháp sang không gian của mình forbidden');
-select is(tests.err(format('select public.duplicate_item(%L, null, %L, %L)', tests.id('d1'), 'd1-ban-sao', 'D1 bản sao')),
-  'ok', 'Người cùng sửa: duplicate_item trong chính không gian vẫn được');
+-- 025: trong chính không gian cũng cần công tắc allow_duplicate (mặc định tắt) do chủ bật.
+select is(tests.errd(format('select public.duplicate_item(%L, null, %L, %L)', tests.id('d1'), 'd1-ban-sao', 'D1 bản sao')),
+  'forbidden|duplicate_disabled', 'Người cùng sửa: duplicate_item trong chính không gian bị chặn khi công tắc tắt (025)');
 reset role;
+update public.spaces set allow_duplicate = true where id = tests.id('S1');
+select tests.login('coeditor');
+select is(tests.err(format('select public.duplicate_item(%L, null, %L, %L)', tests.id('d1'), 'd1-ban-sao', 'D1 bản sao')),
+  'ok', 'Người cùng sửa: duplicate_item trong chính không gian được khi công tắc bật');
+reset role;
+update public.spaces set allow_duplicate = false where id = tests.id('S1');
 select results_eq(
   format($q$ select status, created_by from public.items where space_id = %L and slug = 'd1-ban-sao' $q$, tests.id('S1')),
   format($q$ values ('draft'::text, %L::uuid) $q$, tests.uid('coeditor')),

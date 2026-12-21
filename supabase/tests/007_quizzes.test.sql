@@ -226,6 +226,12 @@ language sql stable security definer set search_path = '' as $$
   select x.flags from public.questions x where x.id = p_id;
 $$;
 
+-- Cả dòng câu hỏi (kể cả answer / explanation_md: từ 023 không ai đọc thẳng được hai cột này).
+create function tests.qrow(p_id uuid) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select to_jsonb(x) from public.questions x where x.id = p_id;
+$$;
+
 create table tests.ids (name text primary key, id uuid);
 
 create function tests.id(p_name text) returns uuid language sql stable as $$
@@ -342,8 +348,14 @@ reset role;
 
 select tests.login('member');
 select throws_ok('select flags from public.questions', '42501', null, 'Thành viên không đọc thẳng cột flags');
-select lives_ok('select id, stem_md, options, answer, tags from public.questions',
+select lives_ok('select id, quiz_id, section_id, number, type, stem_md, options, lock_options, tags,
+                   difficulty, source_ref, sort_order, created_at, updated_at from public.questions',
   'Thành viên đọc được các cột còn lại');
+-- 023: cột đáp án / giải thích không đọc thẳng được (REST, nhúng PostgREST, GraphQL).
+select throws_ok('select answer from public.questions', '42501', null,
+  'Thành viên không đọc thẳng cột answer (023)');
+select throws_ok('select explanation_md from public.questions', '42501', null,
+  'Thành viên không đọc thẳng cột explanation_md (023)');
 select is(tests.try_json(format('select public.get_quiz(%L)', tests.quiz('pub'))) #> '{questions,0,flags}',
   '[]'::jsonb, 'Người học nhận flags rỗng qua get_quiz');
 reset role;
@@ -351,6 +363,8 @@ reset role;
 select tests.login('admin');
 select throws_ok('select flags from public.questions', '42501', null,
   'Admin cũng không đọc thẳng flags (đọc qua get_quiz)');
+select throws_ok('select answer from public.questions', '42501', null,
+  'Admin cũng không đọc thẳng answer (023; đọc qua get_quiz / get_quiz_content)');
 select is(tests.try_json(format('select public.get_quiz(%L)', tests.quiz('pub'))) #> '{questions,0,flags}',
   '["ai_unsure"]'::jsonb, 'Admin thấy flags qua get_quiz');
 reset role;
@@ -633,7 +647,7 @@ select is((select options from public.questions where id = tests.id('q1')),
   '[{"id":"a","md":"A"},{"id":"b","md":"B"}]'::jsonb, 'Phương án chỉ giữ id, md');
 select is((select tags from public.questions where id = tests.id('q1')), array['a', 'b'],
   'Thẻ cắt khoảng trắng, bỏ trùng');
-select is((select explanation_md from public.questions where id = tests.id('q1')), null::text,
+select is(tests.qrow(tests.id('q1')) ->> 'explanation_md', null::text,
   'Giải thích rỗng → null');
 select is(tests.flags(tests.id('q1')), array['ai_unsure'], 'flags được lưu');
 select is(tests.qcount('lab'), 4, 'question_count = 4');
@@ -641,7 +655,7 @@ select is(tests.qcount('lab'), 4, 'question_count = 4');
 select is(tests.try_id('q1 edit', format('select public.save_question(%L::jsonb)',
             jsonb_build_object('id', tests.id('q1'), 'stem_md', 'Câu một (sửa)'))),
   tests.id('q1'), 'save_question sửa: giữ id');
-select is((select stem_md || '|' || (answer #>> '{}') from public.questions where id = tests.id('q1')),
+select is((select (r ->> 'stem_md') || '|' || (r -> 'answer' #>> '{}') from tests.qrow(tests.id('q1')) as r),
   'Câu một (sửa)|b', 'Sửa trường được gửi, giữ trường không gửi');
 select throws_ok(format('select public.save_question(%L::jsonb)',
                         jsonb_build_object('id', tests.id('q1'), 'number', 2)),

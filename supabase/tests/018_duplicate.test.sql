@@ -398,9 +398,15 @@ select ok((tests.res('pB') -> 'file_copies') @> jsonb_build_array(jsonb_build_ob
             'area', 'content')),
           'Cặp file PDF');
 
+-- 025: người cùng sửa chỉ nhân bản khi chủ bật công tắc allow_duplicate (mặc định tắt).
+select tests.login('coeditor');
+select is(tests.err($$ select public.duplicate_item(tests.id('k'), null, 'k-ban-sao', 'Link bản sao') $$),
+          'forbidden:duplicate_disabled', 'Công tắc tắt: người cùng sửa không nhân bản được mục (025)');
+select tests.login('owner');
+update public.spaces set allow_duplicate = true where id = tests.id('A');
 select tests.login('coeditor');
 select is(tests.keep('kA', $$ select public.duplicate_item(tests.id('k'), null, 'k-ban-sao', 'Link bản sao') $$),
-          'ok', 'Người cùng sửa nhân bản được mục');
+          'ok', 'Công tắc bật: người cùng sửa nhân bản được mục');
 reset role;
 select results_eq(
   $$ select l.url, l.note_md, i.created_by from public.links l join public.items i on i.id = l.item_id
@@ -408,11 +414,13 @@ select results_eq(
   $$ values ('https://example.com/k'::text, 'Ghi chú'::text, tests.uid('coeditor')) $$,
   'Link: cùng URL, ghi chú; người tạo = người cùng sửa');
 
--- 7. Nhân bản cả không gian (chủ không gian; người cùng sửa bị chặn từ 022) --------------------
+-- 7. Nhân bản cả không gian (chủ không gian; người cùng sửa chỉ khi công tắc bật, 025) ----------
 
+select tests.login('owner');
+update public.spaces set allow_duplicate = false where id = tests.id('A');
 select tests.login('coeditor');
 select is(tests.err($$ select public.duplicate_space(tests.id('A'), 'dup-a-co', 'A co') $$),
-          'forbidden', 'Người cùng sửa không nhân bản được cả không gian (022: chỉ người quản lý)');
+          'forbidden:duplicate_disabled', 'Công tắc tắt: người cùng sửa không nhân bản được cả không gian (025)');
 select tests.login('owner');
 select is(tests.keep('sA', $$ select public.duplicate_space(tests.id('A'), 'dup-a-copy', 'A copy') $$),
           'ok', 'Chủ không gian (editor) nhân bản được cả không gian');
