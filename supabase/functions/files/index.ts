@@ -6,8 +6,9 @@
 // POST { action: 'sign-download', paths: string[], download?: string }
 // POST { action: 'sign-upload', area: 'content' | 'public', path, contentType, size }
 // POST { action: 'delete', area: 'content' | 'public', paths: string[] }
-import { AwsClient } from 'npm:aws4fetch@1';
+// POST { action: 'copy', area: 'content' | 'public', pairs: { from, to }[] }   (nhân bản, D-44)
 import { callerClient, HttpError, json, readJson, serve } from '../_shared/http.ts';
+import { r2Client } from '../_shared/r2.ts';
 
 const env = (k: string) => {
   const v = Deno.env.get(k);
@@ -54,13 +55,45 @@ function paths(v: unknown, max: number): string[] {
   return [...new Set(v as string[])];
 }
 
+interface CopyPair {
+  from: string;
+  to: string;
+}
+
+/** Cặp file của action copy: 1..max cặp, đường dẫn hợp lệ, from khác to, bỏ cặp trùng. */
+function copyPairs(v: unknown, max: number): CopyPair[] {
+  if (!Array.isArray(v) || v.length === 0 || v.length > max)
+    throw new HttpError(400, 'invalid_pairs');
+  const seen = new Set<string>();
+  const out: CopyPair[] = [];
+  for (const p of v) {
+    const from = (p as { from?: unknown } | null)?.from;
+    const to = (p as { to?: unknown } | null)?.to;
+    if (!validPath(from) || !validPath(to) || from === to) throw new HttpError(400, 'invalid_path');
+    const key = `${from}\n${to}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ from, to });
+  }
+  return out;
+}
+
+/** Chạy fn cho từng phần tử, tối đa `limit` việc cùng lúc, giữ thứ tự kết quả. */
+async function mapLimit<T, R>(list: T[], limit: number, fn: (x: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(list.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < list.length) {
+      const i = next++;
+      out[i] = await fn(list[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, list.length) }, worker));
+  return out;
+}
+
 function r2() {
-  return new AwsClient({
-    accessKeyId: env('R2_ACCESS_KEY_ID'),
-    secretAccessKey: env('R2_SECRET_ACCESS_KEY'),
-    service: 's3',
-    region: 'auto',
-  });
+  return r2Client(env('R2_ACCESS_KEY_ID'), env('R2_SECRET_ACCESS_KEY'));
 }
 
 const objectUrl = (a: Area, path: string) =>
@@ -156,6 +189,62 @@ serve('files', async (req) => {
         await res.body?.cancel();
       }
       return json(req, { deleted });
+    }
+
+    // Nhân bản (D-44): RPC duplicate_item / duplicate_space trả các cặp { from, to }; chép trên R2
+    // bằng CopyObject (file không đi qua Edge Function). Mỗi cặp: đọc được `from`
+    // (can_read_content_object; khu public ai cũng đọc, chỉ nhận covers/ và site/) và ghi được `to`
+    // (can_write_content_object / can_write_public_media), cả hai dưới R2_PREFIX + khu. Trả kết quả
+    // từng cặp, không dừng ở cặp lỗi: client giữ cặp lỗi để chép lại.
+    case 'copy': {
+      const a = area(body.area);
+      const list = copyPairs(body.pairs, 200);
+      const froms = [...new Set(list.map((p) => p.from))];
+      let readable: Set<string>;
+      if (a === 'content') {
+        const { data, error } = await db.rpc('readable_content_objects', { p_paths: froms });
+        if (error) throw new HttpError(401, 'unauthorized');
+        readable = new Set((data ?? []) as string[]);
+      } else {
+        readable = new Set(froms.filter((p) => p.startsWith('covers/') || p.startsWith('site/')));
+      }
+      const tos = [...new Set(list.map((p) => p.to))];
+      const writable = new Map(
+        await mapLimit(
+          tos,
+          8,
+          async (to) => [to, await rpcBool(db, AREAS[a].canWrite, to)] as const,
+        ),
+      );
+
+      const client = r2();
+      const source = (p: string) =>
+        `/${env('R2_BUCKET')}/${env('R2_PREFIX')}${a}/${p}`
+          .split('/')
+          .map(encodeURIComponent)
+          .join('/');
+      const results = await mapLimit(list, 6, async ({ from, to }) => {
+        if (!readable.has(from)) return { from, to, ok: false, error: 'source_forbidden' };
+        if (!writable.get(to)) return { from, to, ok: false, error: 'forbidden' };
+        try {
+          const res = await client.fetch(objectUrl(a, to), {
+            method: 'PUT',
+            headers: { 'x-amz-copy-source': source(from) },
+          });
+          // S3 có thể trả 200 kèm <Error> trong thân khi chép lỗi giữa chừng.
+          const text = await res.text();
+          if (res.ok && !text.includes('<Error>')) return { from, to, ok: true };
+          return {
+            from,
+            to,
+            ok: false,
+            error: res.status === 404 ? 'source_missing' : 'copy_failed',
+          };
+        } catch {
+          return { from, to, ok: false, error: 'copy_failed' };
+        }
+      });
+      return json(req, { results, copied: results.filter((r) => r.ok).length });
     }
 
     default:

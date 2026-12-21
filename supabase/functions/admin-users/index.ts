@@ -86,6 +86,28 @@ function dbError(e: { message?: string } | null): never {
   throw new HttpError(500, 'internal');
 }
 
+/** sub của JWT người gọi. Chỉ dùng sau khi is_admin() trả true: PostgREST đã kiểm chữ ký của chính
+ *  token này, nên sub là admin thật. */
+function callerId(req: Request): string | null {
+  const auth = req.headers.get('authorization') ?? '';
+  const part = (auth.startsWith('Bearer ') ? auth.slice(7).trim() : '').split('.')[1];
+  if (!part) return null;
+  try {
+    const b64 = part.replace(/-/g, '+').replace(/_/g, '/');
+    const claims = JSON.parse(atob(b64.padEnd(Math.ceil(b64.length / 4) * 4, '=')));
+    return typeof claims?.sub === 'string' && UUID.test(claims.sub) ? claims.sub : null;
+  } catch {
+    return null;
+  }
+}
+
+/** service_role kèm header x-sv-actor: trigger nhật ký (017_audit, D-43) ghi đúng admin đang thao
+ *  tác thay vì "Hệ thống". Postgres chỉ tin header này khi claim role là service_role và người đó
+ *  là admin đang hoạt động (audit_actor), nên client thường có gửi cũng vô ích. */
+function auditedServiceClient(actor: string | null) {
+  return serviceClient(actor ? { 'x-sv-actor': actor } : undefined);
+}
+
 type Svc = ReturnType<typeof serviceClient>;
 
 /** Liên kết đặt mật khẩu (loại recovery, về /welcome): gửi email qua GoTrue hoặc trả về để copy.
@@ -145,7 +167,8 @@ serve('admin-users', async (req) => {
   const { data: isAdmin, error: authError } = await caller.rpc('is_admin');
   if (authError) throw new HttpError(401, 'unauthorized');
   if (isAdmin !== true) throw new HttpError(403, 'forbidden');
-  const svc = serviceClient();
+  const actor = callerId(req);
+  const svc = auditedServiceClient(actor);
 
   switch (body.action) {
     case 'list': {
@@ -262,6 +285,15 @@ serve('admin-users', async (req) => {
       }
       const { error } = await svc.auth.admin.deleteUser(uid);
       if (error) dbError(error);
+      // GoTrue xoá trong giao dịch riêng, không có header: gắn admin vào các dòng nhật ký của lần xoá
+      // đó (017_audit). Lỗi ở đây (017 chưa chạy…) không làm hỏng thao tác đã xong.
+      if (actor) {
+        const { error: e3 } = await svc.rpc('audit_attribute_account_delete', {
+          p_actor: actor,
+          p_user: uid,
+        });
+        if (e3) console.warn('[admin-users] audit_attribute_account_delete', e3.message);
+      }
       return json(req, { ok: true });
     }
 

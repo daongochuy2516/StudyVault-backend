@@ -52,8 +52,10 @@ export function callerClient(req: Request): SupabaseClient {
   });
 }
 
-export function serviceClient(): SupabaseClient {
+/** headers: thêm vào mọi request (vd. x-sv-actor cho nhật ký 017_audit). */
+export function serviceClient(headers?: Record<string, string>): SupabaseClient {
   return createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
+    ...(headers ? { global: { headers } } : {}),
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   });
 }

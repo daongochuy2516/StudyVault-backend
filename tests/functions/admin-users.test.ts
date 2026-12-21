@@ -8,6 +8,7 @@ type Handler = (req: FakeRequest) => Promise<{ status: number; body: Row }>;
 interface FakeRequest {
   body: Row;
   origin?: string;
+  headers?: Headers;
 }
 
 const h = vi.hoisted(() => {
@@ -29,6 +30,9 @@ const h = vi.hoisted(() => {
       generateLink: [] as unknown[],
       createUser: [] as unknown[],
       updateUserById: [] as unknown[][],
+      serviceHeaders: [] as unknown[],
+      rpc: [] as unknown[][],
+      deleteUser: [] as unknown[],
     },
   };
   const svc = {
@@ -43,7 +47,10 @@ const h = vi.hoisted(() => {
           state.calls.createUser.push(attrs);
           return { data: { user: { id: 'new-user' } }, error: null };
         },
-        deleteUser: async () => ({ error: null }),
+        deleteUser: async (uid: unknown) => {
+          state.calls.deleteUser.push(uid);
+          return { error: null };
+        },
         updateUserById: async (...args: unknown[]) => {
           state.calls.updateUserById.push(args);
           return { error: null };
@@ -56,6 +63,10 @@ const h = vi.hoisted(() => {
           };
         },
       },
+    },
+    rpc: async (...args: unknown[]) => {
+      state.calls.rpc.push(args);
+      return { data: 0, error: null };
     },
     from: (table: string) => {
       const query = {
@@ -82,7 +93,10 @@ vi.mock('../../supabase/functions/_shared/http.ts', () => ({
       ? { 'access-control-allow-origin': req.origin }
       : {},
   callerClient: () => ({ rpc: async () => ({ data: true, error: null }) }),
-  serviceClient: () => h.svc,
+  serviceClient: (headers?: unknown) => {
+    h.state.calls.serviceHeaders.push(headers);
+    return h.svc;
+  },
 }));
 
 const FUNCTION_PATH = '../../supabase/functions/admin-users/index.ts';
@@ -96,7 +110,8 @@ beforeAll(async () => {
     },
   });
   await import(/* @vite-ignore */ FUNCTION_PATH);
-  call = h.state.handler as unknown as Handler;
+  const handler = h.state.handler as unknown as Handler;
+  call = (req) => handler({ headers: new Headers(), ...req });
 });
 
 beforeEach(() => {
@@ -248,5 +263,39 @@ describe('admin-users: reset-password', () => {
       id,
       { password: 'matkhau-moi', user_metadata: { sv_welcome: null } },
     ]);
+  });
+});
+
+describe('admin-users: ghi đúng admin vào nhật ký (017_audit, D-43)', () => {
+  const ADMIN = '11111111-2222-4333-8444-555555555555';
+  const TARGET = '99999999-8888-4777-8666-555555555555';
+  const b64url = (o: unknown) =>
+    btoa(JSON.stringify(o)).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
+  const bearer = (claims: unknown) => ({
+    authorization: `Bearer ${b64url({ alg: 'HS256' })}.${b64url(claims)}.sig`,
+  });
+
+  it('client service_role mang x-sv-actor = sub của admin đang gọi', async () => {
+    h.state.tables.profiles = { role: 'member', disabled: false };
+    await call({
+      body: { action: 'delete', id: TARGET },
+      headers: new Headers(bearer({ sub: ADMIN })),
+    });
+    expect(h.state.calls.serviceHeaders).toEqual([{ 'x-sv-actor': ADMIN }]);
+    expect(h.state.calls.deleteUser).toEqual([TARGET]);
+    expect(h.state.calls.rpc).toEqual([
+      ['audit_attribute_account_delete', { p_actor: ADMIN, p_user: TARGET }],
+    ]);
+  });
+
+  it('token không đọc được sub: không gửi header, không gắn nhật ký', async () => {
+    h.state.tables.profiles = { role: 'member', disabled: false };
+    await call({
+      body: { action: 'delete', id: TARGET },
+      headers: new Headers({ authorization: 'Bearer khong-phai-jwt' }),
+    });
+    expect(h.state.calls.serviceHeaders).toEqual([undefined]);
+    expect(h.state.calls.deleteUser).toEqual([TARGET]);
+    expect(h.state.calls.rpc).toEqual([]);
   });
 });
