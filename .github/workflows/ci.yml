@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  node:
+    name: Format, Vitest, bộ mẫu chấm
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run format:check
+      # Edge Function admin-users (Deno giả) và Worker sandbox.
+      - run: npm test
+      # Bộ mẫu chấm trong 013_srs.test.sql phải trùng bản sao ở repo frontend.
+      - uses: actions/checkout@v7
+        with:
+          repository: daongochuy2516/StudyVault-frontend
+          path: frontend
+          sparse-checkout: src/test/fixtures
+      - run: npm run check:parity -- frontend
+
+  db:
+    name: pgTAP (Supabase local)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      # Dựng Postgres của Supabase rồi áp supabase/migrations/NNN_*.sql theo thứ tự,
+      # đúng thứ tự npm run db -- migrate chạy ở prod.
+      - run: npx supabase db start
+      - run: npm run test:db

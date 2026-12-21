@@ -1,0 +1,252 @@
+// Edge Function admin-users (supabase/functions/admin-users/index.ts) chạy thật trong Vitest: thay
+// _shared/http.ts bằng bản giả (bắt handler, client Supabase giả) và Deno.env. Kiểm các luật P6-06
+// (D-48) mà e2e trên stack thật cũng kiểm, nhưng chạy được cả khi không có Supabase local.
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+type Row = Record<string, unknown>;
+type Handler = (req: FakeRequest) => Promise<{ status: number; body: Row }>;
+interface FakeRequest {
+  body: Row;
+  origin?: string;
+}
+
+const h = vi.hoisted(() => {
+  class HttpError extends Error {
+    status: number;
+    code: string;
+    constructor(status: number, code: string) {
+      super(code);
+      this.status = status;
+      this.code = code;
+    }
+  }
+  const state = {
+    handler: null as unknown as (req: unknown) => Promise<unknown>,
+    users: [] as Array<Record<string, unknown>>,
+    tables: {} as Record<string, Record<string, unknown> | null>,
+    calls: {
+      resetPasswordForEmail: [] as unknown[][],
+      generateLink: [] as unknown[],
+      createUser: [] as unknown[],
+      updateUserById: [] as unknown[][],
+    },
+  };
+  const svc = {
+    auth: {
+      resetPasswordForEmail: async (...args: unknown[]) => {
+        state.calls.resetPasswordForEmail.push(args);
+        return { error: null };
+      },
+      admin: {
+        listUsers: async () => ({ data: { users: state.users }, error: null }),
+        createUser: async (attrs: unknown) => {
+          state.calls.createUser.push(attrs);
+          return { data: { user: { id: 'new-user' } }, error: null };
+        },
+        deleteUser: async () => ({ error: null }),
+        updateUserById: async (...args: unknown[]) => {
+          state.calls.updateUserById.push(args);
+          return { error: null };
+        },
+        generateLink: async (opts: unknown) => {
+          state.calls.generateLink.push(opts);
+          return {
+            data: { properties: { action_link: 'https://api.test/auth/v1/verify?token=t' } },
+            error: null,
+          };
+        },
+      },
+    },
+    from: (table: string) => {
+      const query = {
+        select: () => query,
+        eq: () => query,
+        maybeSingle: async () => ({ data: state.tables[table] ?? null, error: null }),
+        upsert: async () => ({ error: null }),
+      };
+      return query;
+    },
+  };
+  return { HttpError, state, svc };
+});
+
+vi.mock('../../supabase/functions/_shared/http.ts', () => ({
+  HttpError: h.HttpError,
+  serve: (_name: string, handler: (req: unknown) => Promise<unknown>) => {
+    h.state.handler = handler;
+  },
+  readJson: async (req: FakeRequest) => req.body,
+  json: (_req: unknown, body: Row, status = 200) => ({ status, body }),
+  corsHeaders: (req: FakeRequest): Record<string, string> =>
+    req.origin && ['http://localhost:5173', 'http://localhost:4173'].includes(req.origin)
+      ? { 'access-control-allow-origin': req.origin }
+      : {},
+  callerClient: () => ({ rpc: async () => ({ data: true, error: null }) }),
+  serviceClient: () => h.svc,
+}));
+
+const FUNCTION_PATH = '../../supabase/functions/admin-users/index.ts';
+const SITE = 'https://site.example';
+let call: Handler;
+
+beforeAll(async () => {
+  vi.stubGlobal('Deno', {
+    env: {
+      get: (k: string) => ({ SMTP_CONFIGURED: 'true', STUDYVAULT_SITE_URL: SITE })[k],
+    },
+  });
+  await import(/* @vite-ignore */ FUNCTION_PATH);
+  call = h.state.handler as unknown as Handler;
+});
+
+beforeEach(() => {
+  h.state.users = [];
+  h.state.tables = {};
+  for (const list of Object.values(h.state.calls)) list.length = 0;
+});
+
+async function rejected(req: FakeRequest) {
+  return call(req).then(
+    () => {
+      throw new Error('handler phải ném HttpError');
+    },
+    (e: unknown) => e as { status: number; code: string },
+  );
+}
+
+describe('admin-users: liên kết /welcome trỏ về đâu', () => {
+  const invite = {
+    action: 'invite',
+    email: 'moi@vidu.vn',
+    display_name: 'Mới',
+    role: 'member',
+  };
+
+  it('thư gửi thẳng cho người được mời: luôn về STUDYVAULT_SITE_URL, kể cả admin mời từ localhost', async () => {
+    const r = await call({
+      body: { ...invite, delivery: 'email' },
+      origin: 'http://localhost:5173',
+    });
+    expect(r.body).toMatchObject({ id: 'new-user', delivery: 'email' });
+    expect(h.state.calls.resetPasswordForEmail[0]).toEqual([
+      'moi@vidu.vn',
+      { redirectTo: `${SITE}/welcome` },
+    ]);
+  });
+
+  it('liên kết tự gửi: theo origin của frontend đang gọi nếu được phép, không thì tên miền chính', async () => {
+    await call({ body: { ...invite, delivery: 'link' }, origin: 'http://localhost:5173' });
+    expect(h.state.calls.generateLink[0]).toMatchObject({
+      options: { redirectTo: 'http://localhost:5173/welcome' },
+    });
+    await call({ body: { ...invite, delivery: 'link' }, origin: 'https://evil.example' });
+    expect(h.state.calls.generateLink[1]).toMatchObject({
+      options: { redirectTo: `${SITE}/welcome` },
+    });
+  });
+});
+
+describe('admin-users: invite vào không gian', () => {
+  it('không gian đang trong thùng rác (deleted_at) coi như không có, chưa tạo tài khoản', async () => {
+    const spaceId = '00000000-0000-4000-8000-000000000001';
+    h.state.tables.spaces = { id: spaceId, deleted_at: '2026-12-20T00:00:00Z' };
+    const e = await rejected({
+      body: {
+        action: 'invite',
+        email: 'moi@vidu.vn',
+        display_name: 'Mới',
+        role: 'member',
+        space_id: spaceId,
+        delivery: 'link',
+      },
+    });
+    expect(e).toMatchObject({ status: 404, code: 'not_found' });
+    expect(h.state.calls.createUser).toHaveLength(0);
+  });
+
+  it('không gian bình thường (chưa có cột deleted_at, trước 015) vẫn mời được', async () => {
+    const spaceId = '00000000-0000-4000-8000-000000000002';
+    h.state.tables.spaces = { id: spaceId };
+    const r = await call({
+      body: {
+        action: 'invite',
+        email: 'moi@vidu.vn',
+        display_name: 'Mới',
+        role: 'member',
+        space_id: spaceId,
+        delivery: 'link',
+      },
+    });
+    expect(r.body).toMatchObject({ id: 'new-user', delivery: 'link' });
+  });
+});
+
+describe('admin-users: send-link chỉ cho người còn chờ kích hoạt', () => {
+  const sendLink = (email: string) => ({
+    body: { action: 'send-link', email, delivery: 'link' },
+  });
+
+  it('được mời, chưa đặt mật khẩu (sv_welcome) → trả liên kết', async () => {
+    h.state.users = [
+      {
+        id: 'u1',
+        email: 'Moi@Vidu.vn',
+        last_sign_in_at: '2026-12-20T00:00:00Z',
+        user_metadata: { sv_welcome: true },
+      },
+    ];
+    h.state.tables.profiles = { role: 'member' };
+    const r = await call(sendLink('moi@vidu.vn'));
+    expect(r.body).toMatchObject({ delivery: 'link' });
+  });
+
+  it('chưa đăng nhập lần nào → trả liên kết', async () => {
+    h.state.users = [{ id: 'u1', email: 'moi@vidu.vn', last_sign_in_at: null, user_metadata: {} }];
+    h.state.tables.profiles = { role: 'editor' };
+    expect((await call(sendLink('moi@vidu.vn'))).body).toMatchObject({ delivery: 'link' });
+  });
+
+  it('tài khoản đang dùng → 409 not_pending, không tạo liên kết (admin không lặng lẽ vào được)', async () => {
+    h.state.users = [
+      { id: 'u1', email: 'cu@vidu.vn', last_sign_in_at: '2026-12-01T00:00:00Z', user_metadata: {} },
+    ];
+    h.state.tables.profiles = { role: 'member' };
+    expect(await rejected(sendLink('cu@vidu.vn'))).toMatchObject({
+      status: 409,
+      code: 'not_pending',
+    });
+    expect(h.state.calls.generateLink).toHaveLength(0);
+  });
+
+  it('tài khoản admin → 409 not_pending dù chưa đăng nhập', async () => {
+    h.state.users = [
+      {
+        id: 'a1',
+        email: 'admin@vidu.vn',
+        last_sign_in_at: null,
+        user_metadata: { sv_welcome: true },
+      },
+    ];
+    h.state.tables.profiles = { role: 'admin' };
+    expect(await rejected(sendLink('admin@vidu.vn'))).toMatchObject({ code: 'not_pending' });
+    expect(h.state.calls.generateLink).toHaveLength(0);
+  });
+
+  it('không có tài khoản → 404 user_not_found', async () => {
+    expect(await rejected(sendLink('khong@vidu.vn'))).toMatchObject({
+      status: 404,
+      code: 'user_not_found',
+    });
+  });
+});
+
+describe('admin-users: reset-password', () => {
+  it('admin đặt hộ mật khẩu thì bỏ cờ sv_welcome (frontend thôi bắt về /welcome)', async () => {
+    const id = '00000000-0000-4000-8000-0000000000aa';
+    await call({ body: { action: 'reset-password', id, password: 'matkhau-moi' } });
+    expect(h.state.calls.updateUserById[0]).toEqual([
+      id,
+      { password: 'matkhau-moi', user_metadata: { sv_welcome: null } },
+    ]);
+  });
+});

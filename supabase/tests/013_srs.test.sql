@@ -4,7 +4,8 @@
 -- tiến mỗi câu tối đa một lần (D-32), INSERT … ON CONFLICT không làm rò dòng đề xuất; RPC
 -- my_due_summary / my_due_questions / my_review_status chỉ cho tài khoản thật, không thấy dòng của
 -- người khác, bỏ mục đã xoá mềm / không xem được. Cuối file: bộ mẫu chấm chung với
--- src/features/quiz/engine/gradeParity.test.ts (client đọc đúng khối JSON giữa hai dấu $fixture$).
+-- src/features/quiz/engine/gradeParity.test.ts của repo frontend (bản sao nguyên văn khối JSON giữa
+-- hai dấu $fixture$ ở src/test/fixtures/grade-parity.json; npm run check:parity so hai bản).
 -- Đặc tả: docs/project/baseline/06-data-model.md §6, §8; 12-decisions.md D-38.
 -- Lưu ý: now() cố định trong một transaction, nên "thời gian trôi" = đặt due_at về quá khứ.
 begin;
@@ -730,8 +731,9 @@ select ok(exists (select 1 from pg_trigger where tgname = 'questions_short_text_
                   and tgrelid = 'public.questions'::regclass), 'Có trigger questions_short_text_check');
 
 -- Bộ mẫu chấm dùng chung với client --------------------------------------------------------
--- src/features/quiz/engine/gradeParity.test.ts đọc khối JSON giữa hai dấu $fixture$ dưới đây và
--- chạy grade() của engine với cùng kỳ vọng. Sửa ở đây là sửa cho cả hai phía.
+-- Repo frontend chép khối JSON giữa hai dấu $fixture$ dưới đây vào src/test/fixtures/grade-parity.json
+-- (và các ca short_text ở trên vào short-text-answers.json); gradeParity.test.ts chạy grade() với
+-- cùng kỳ vọng. Sửa ở đây thì sửa cả bản sao ở frontend (CI chạy npm run check:parity).
 -- expect: true = đúng, false = sai, null = bỏ trống.
 
 create table tests.parity (n int primary key, t text, ans jsonb, ch jsonb, expect boolean, note text);

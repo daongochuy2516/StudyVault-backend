@@ -1,0 +1,9 @@
+node_modules
+dist
+coverage
+package-lock.json
+*.md
+supabase/.temp
+workers/*/.cloudflare
+workers/*/dist
+frontend

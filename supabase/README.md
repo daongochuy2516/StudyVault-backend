@@ -1,6 +1,6 @@
 # Cài database StudyVault (Supabase self-host)
 
-Supabase chạy bằng Docker Compose trên VPS riêng, ra Internet qua Cloudflare Tunnel: API tại `https://stvapi.daongochuy.qzz.io` ([D-24](../docs/project/baseline/12-decisions.md)), Studio tại `https://stvstudio.daongochuy.qzz.io` sau Cloudflare Access ([D-26](../docs/project/baseline/12-decisions.md)). Làm theo thứ tự từ trên xuống là dựng được database giống hệt bản đang chạy. Quy ước migration: [D-17](../docs/project/baseline/12-decisions.md), chỉ có một bản prod: [D-19](../docs/project/baseline/12-decisions.md).
+Supabase chạy bằng Docker Compose trên VPS riêng, ra Internet qua Cloudflare Tunnel: API tại `https://stvapi.daongochuy.qzz.io` ([D-24](https://github.com/daongochuy2516/StudyVault/blob/main/docs/project/baseline/12-decisions.md)), Studio tại `https://stvstudio.daongochuy.qzz.io` sau Cloudflare Access ([D-26](https://github.com/daongochuy2516/StudyVault/blob/main/docs/project/baseline/12-decisions.md)). Làm theo thứ tự từ trên xuống là dựng được database giống hệt bản đang chạy. Quy ước migration: [D-17](https://github.com/daongochuy2516/StudyVault/blob/main/docs/project/baseline/12-decisions.md), chỉ có một bản prod: [D-19](https://github.com/daongochuy2516/StudyVault/blob/main/docs/project/baseline/12-decisions.md).
 
 Các lệnh dưới đây chạy trên VPS (Ubuntu 24.04, user `ubuntu`) nếu không ghi khác. `<ip>` là IP của VPS.
 
@@ -115,7 +115,7 @@ sh run.sh config          # danh sách phải có docker-compose.studyvault.yml
 Lớp phủ làm bốn việc:
 
 - Mở các cổng 8000, 5432 và 6543 chỉ trên `127.0.0.1`. Docker mở cổng xuyên qua ufw, nên để mặc định `0.0.0.0` là lộ Studio và Postgres ra Internet.
-- Thêm **edge-gw** (Envoy, D-26), cổng vào duy nhất của cloudflared. Cổng `127.0.0.1:8001` chuẩn hoá đường dẫn rồi chỉ cho qua đường dẫn API. Cổng `127.0.0.1:8100` chỉ phục vụ Studio: nhận request có JWT Cloudflare Access hợp lệ của đúng `CF_ACCESS_OWNER_EMAIL`, chặn request ghi đến từ trang khác (CSRF), rồi tự gắn basic auth của Studio. Container chạy bằng user `envoy`, hệ thống file chỉ đọc, bỏ hết capability. edge-gw nén brotli/gzip mọi phản hồi văn bản trước khi đẩy lên tunnel, vì đường lên của VPS chỉ khoảng 1 Mbit/s ([R-14](../docs/project/plan/risks.md)); Studio không tự nén (lần tải đầu khoảng 11 MB JS, nén còn khoảng 3 MB). Log edge-gw có dung lượng gửi đi và thời gian xử lý từng request. Zone `daongochuy.qzz.io` bật Tiered Cache (Smart topology) để các điểm Cloudflare lấy file từ cache của nhau thay vì về VPS.
+- Thêm **edge-gw** (Envoy, D-26), cổng vào duy nhất của cloudflared. Cổng `127.0.0.1:8001` chuẩn hoá đường dẫn rồi chỉ cho qua đường dẫn API. Cổng `127.0.0.1:8100` chỉ phục vụ Studio: nhận request có JWT Cloudflare Access hợp lệ của đúng `CF_ACCESS_OWNER_EMAIL`, chặn request ghi đến từ trang khác (CSRF), rồi tự gắn basic auth của Studio. Container chạy bằng user `envoy`, hệ thống file chỉ đọc, bỏ hết capability. edge-gw nén brotli/gzip mọi phản hồi văn bản trước khi đẩy lên tunnel, vì đường lên của VPS chỉ khoảng 1 Mbit/s ([R-14](https://github.com/daongochuy2516/StudyVault/blob/main/docs/project/plan/risks.md)); Studio không tự nén (lần tải đầu khoảng 11 MB JS, nén còn khoảng 3 MB). Log edge-gw có dung lượng gửi đi và thời gian xử lý từng request. Zone `daongochuy.qzz.io` bật Tiered Cache (Smart topology) để các điểm Cloudflare lấy file từ cache của nhau thay vì về VPS.
 - Thêm các cài đặt Auth mà file gốc chưa có: mật khẩu tối thiểu 8 ký tự, CAPTCHA Turnstile.
 - Cho Auth đọc IP thật từ header `CF-Connecting-IP`, để giới hạn tốc độ tính theo từng người dùng.
 
@@ -203,7 +203,7 @@ Từ máy dev (cần `SUPABASE_SSH` trong `.env.local`, mục 6), Claude hoặc 
 ```bash
 npm run db -- status    # ☑ đã chạy, ☐ còn chờ
 npm run db -- migrate   # chạy backup.sh trên VPS, rồi chạy lần lượt các file còn chờ, mỗi file một transaction
-npm run gen:types       # schema đổi thì sinh lại kiểu và commit
+# rồi ở repo frontend: npm run gen:types (schema đổi thì sinh lại kiểu và commit)
 ```
 
 Lệnh chạy bằng role `postgres` (giống SQL Editor của bản cloud và CI), đọc mật khẩu từ `.env` trên VPS. Không có máy dev thì vẫn cài được bằng tay: Studio (mục 1.7) → SQL Editor → **New query** → dán **toàn bộ** một file → **Run**, lần lượt từng file theo bảng, không bỏ file nào.
@@ -247,7 +247,7 @@ Bản self-host không có trang cài đặt Auth trong Studio. Mọi cài đặ
 | --- | --- | --- |
 | Đăng ký bằng email | bật | `ENABLE_EMAIL_SIGNUP=true` |
 | Cho phép đăng ký mới | **giữ bật**: tắt là hỏng cả đăng nhập ẩn danh lẫn đăng ký bằng mã mời. Hàng rào chặn người lạ là trigger trong database (Phase 1) | `DISABLE_SIGNUP=false` |
-| Xác nhận email | tắt ([D-21](../docs/project/baseline/12-decisions.md)) | `ENABLE_EMAIL_AUTOCONFIRM=true` |
+| Xác nhận email | tắt ([D-21](https://github.com/daongochuy2516/StudyVault/blob/main/docs/project/baseline/12-decisions.md)) | `ENABLE_EMAIL_AUTOCONFIRM=true` |
 | Đăng nhập ẩn danh | bật | `ENABLE_ANONYMOUS_USERS=true` |
 | Mật khẩu tối thiểu | 8 | lớp phủ, `GOTRUE_PASSWORD_MIN_LENGTH` |
 | CAPTCHA Turnstile | bật khi frontend gửi token (Phase 1) | `.env`: `STUDYVAULT_CAPTCHA_ENABLED=true`, `TURNSTILE_SECRET_KEY=<secret key>` |
@@ -334,7 +334,7 @@ Frontend chạy ở `https://studyvault.daongochuy.qzz.io` (D-25): trong Netlify
 
 ## 6. Dành cho người phát triển
 
-- Sinh kiểu TypeScript sau khi chạy migration: đặt `SUPABASE_SSH=ubuntu@<ip>` trong `.env.local` (máy dev phải SSH được vào VPS bằng khoá; khoá không nằm ở `~/.ssh` thì thêm `SUPABASE_SSH_KEY=<đường dẫn khoá>`), rồi `npm run gen:types`. VPS hiện chỉ SSH được qua Tailscale, nên máy dev phải bật Tailscale. Script SSH vào VPS và gọi trình sinh kiểu của container `supabase-meta`, nên máy dev không cần Docker.
+- Sinh kiểu TypeScript sau khi chạy migration: đặt `SUPABASE_SSH=ubuntu@<ip>` trong `.env.local` (máy dev phải SSH được vào VPS bằng khoá; khoá không nằm ở `~/.ssh` thì thêm `SUPABASE_SSH_KEY=<đường dẫn khoá>`), rồi chạy `npm run gen:types` trong repo frontend. VPS hiện chỉ SSH được qua Tailscale, nên máy dev phải bật Tailscale. Script SSH vào VPS và gọi trình sinh kiểu của container `supabase-meta`, nên máy dev không cần Docker.
 - Thao tác DB prod: `npm run db -- sql "select ..."` cho câu một dòng, `... | npm run db -- sql -` cho SQL nhiều dòng (npm trên Windows cắt tham số ở dấu xuống dòng), `npm run db -- file <đường dẫn.sql>` cho một file. Mỗi lần là một transaction, dừng ở lỗi đầu tiên. Lệnh phá dữ liệu phải hỏi chủ dự án trước.
 - Test pgTAP (`supabase/tests/`) chạy trong CI trên Supabase local dựng từ chính các file `migrations/`. Máy có Docker thì chạy được tại chỗ: `npx supabase db start` rồi `npm run test:db`.
 

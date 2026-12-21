@@ -1,0 +1,24 @@
+{
+  "name": "studyvault-backend",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "db": "node scripts/db.mjs",
+    "functions:deploy": "node scripts/deploy-functions.mjs",
+    "test": "node scripts/vitest.mjs run",
+    "test:db": "supabase test db",
+    "check:parity": "node scripts/check-parity.mjs",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "jsdom": "^31.3.0",
+    "prettier": "^3.10.3",
+    "supabase": "^3.7.0",
+    "vitest": "^5.1.2"
+  }
+}
