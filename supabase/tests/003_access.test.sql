@@ -249,7 +249,8 @@ select throws_ok($$ insert into public.spaces (slug, title) values ('thanh-vien-
   '42501', null, 'Thành viên không tạo được không gian');
 select is(tests.affected($$ update public.spaces set title = 'x' $$), 0,
   'Thành viên không sửa được không gian nào');
-select is(tests.affected($$ delete from public.spaces $$), 0,
+-- 022_lockdown: client không còn quyền DELETE trên spaces (xoá qua trash_space / purge_space).
+select throws_ok($$ delete from public.spaces $$, '42501', null,
   'Thành viên không xoá được không gian nào');
 select throws_ok(format($$ insert into public.items (space_id, type, slug, title)
                            values (%L, 'link', 'c', 'x') $$, (select id from tests.sp where name = 'pub')),

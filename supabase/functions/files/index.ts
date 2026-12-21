@@ -7,6 +7,8 @@
 // POST { action: 'sign-upload', area: 'content' | 'public', path, contentType, size }
 // POST { action: 'delete', area: 'content' | 'public', paths: string[] }
 // POST { action: 'copy', area: 'content' | 'public', pairs: { from, to }[] }   (nhân bản, D-44)
+// POST { action: 'health' }   chỉ admin: liệt kê một object dưới R2_PREFIX → { ok, latencyMs }
+//   (trang /admin/status, P6-23, D-47)
 import { callerClient, HttpError, json, readJson, serve } from '../_shared/http.ts';
 import { r2Client } from '../_shared/r2.ts';
 
@@ -245,6 +247,31 @@ serve('files', async (req) => {
         }
       });
       return json(req, { results, copied: results.filter((r) => r.ok).length });
+    }
+
+    // Trang tình trạng (P6-23, D-47): R2 có trả lời không, mất bao lâu. Chỉ admin (is_admin() bằng
+    // JWT người gọi). ListObjectsV2 tối đa 1 key, chỉ dưới R2_PREFIX: không đọc nội dung file nào,
+    // không trả tên object. Lỗi R2 trả ok: false (không ném) để trang hiện được độ trễ và mã HTTP.
+    case 'health': {
+      const { data: isAdmin, error } = await db.rpc('is_admin');
+      if (error) throw new HttpError(401, 'unauthorized');
+      if (isAdmin !== true) throw new HttpError(403, 'forbidden');
+      const url = new URL(`${env('R2_ENDPOINT')}/${env('R2_BUCKET')}`);
+      url.searchParams.set('list-type', '2');
+      url.searchParams.set('prefix', env('R2_PREFIX'));
+      url.searchParams.set('max-keys', '1');
+      const client = r2();
+      const started = Date.now();
+      try {
+        const res = await client.fetch(url.toString(), { method: 'GET' });
+        const text = await res.text();
+        const latencyMs = Date.now() - started;
+        if (!res.ok || text.includes('<Error>'))
+          return json(req, { ok: false, latencyMs, status: res.status, error: 'r2_error' });
+        return json(req, { ok: true, latencyMs, empty: !text.includes('<Key>') });
+      } catch {
+        return json(req, { ok: false, latencyMs: Date.now() - started, error: 'r2_unreachable' });
+      }
     }
 
     default:

@@ -886,7 +886,9 @@ reset role;
 -- Xoá mục quiz: cascade ------------------------------------------------------------------
 
 select tests.login('admin');
-select lives_ok(format('delete from public.items where id = %L', tests.quiz('exp')), 'Xoá mục quiz');
+-- 022_lockdown: không xoá thẳng bảng items; vào thùng rác rồi xoá vĩnh viễn (015).
+select lives_ok(format('select public.trash_item(%L)', tests.quiz('exp')), 'Mục quiz vào thùng rác');
+select lives_ok(format('select public.purge_item(%L)', tests.quiz('exp')), 'Xoá mục quiz');
 reset role;
 select is((select count(*)::int from public.quizzes where item_id = tests.quiz('exp'))
           + (select count(*)::int from public.quiz_sections where quiz_id = tests.quiz('exp'))

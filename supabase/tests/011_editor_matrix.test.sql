@@ -661,17 +661,25 @@ values ((select id from tests.vars where name = 'xdel'), 'x-xoa', 'Sẽ xoá', t
 insert into public.space_members (space_id, user_id, role)
 values ((select id from tests.vars where name = 'xdel'), tests.uid('editor_coeditor'), 'editor');
 
+-- 022_lockdown: không ai xoá thẳng bảng spaces; xoá = trash_space rồi purge_space (015).
 select tests.login('editor_coeditor');
 select is(tests.n(format('delete from public.spaces where id = %L', (select id from tests.vars where name = 'xdel'))),
-  '0', 'Biên tập viên cùng sửa không xoá được không gian');
+  'permission denied for table spaces', 'Biên tập viên cùng sửa không xoá thẳng được không gian');
+select is(tests.err(format('select public.trash_space(%L)', (select id from tests.vars where name = 'xdel'))),
+  'forbidden', 'Biên tập viên cùng sửa không chuyển được không gian vào thùng rác');
 reset role;
 select tests.login('editor_viewer_only');
 select is(tests.n(format('delete from public.spaces where id = %L', (select id from tests.vars where name = 'xdel'))),
-  '0', 'Biên tập viên không liên quan không xoá được không gian');
+  'permission denied for table spaces', 'Biên tập viên không liên quan không xoá thẳng được không gian');
+select is(tests.err(format('select public.trash_space(%L)', (select id from tests.vars where name = 'xdel'))),
+  'not_found', 'Biên tập viên không liên quan không thấy không gian để chuyển vào thùng rác');
 reset role;
 select tests.login('editor_owner');
 select is(tests.n(format('delete from public.spaces where id = %L', (select id from tests.vars where name = 'xdel'))),
-  '1', 'Chủ không gian xoá được không gian');
+  'permission denied for table spaces', 'Chủ không gian cũng không xoá thẳng được không gian');
+select is(tests.err(format('select public.trash_space(%L), public.purge_space(%L)',
+                           (select id from tests.vars where name = 'xdel'), (select id from tests.vars where name = 'xdel'))),
+  'ok', 'Chủ không gian xoá được không gian (thùng rác rồi xoá vĩnh viễn)');
 reset role;
 
 -- id do server sinh: biên tập viên không tạo lại được không gian trùng id một không gian đã xoá

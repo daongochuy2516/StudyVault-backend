@@ -900,7 +900,10 @@ reset role;
 -- Cascade khi xoá mục; quyền xoá file R2 của mục đã xoá ----------------------------------------
 
 select tests.login('admin');
-select lives_ok(format('delete from public.items where id in (%L, %L)', tests.item('l_del'), tests.item('f_del')),
+-- 022_lockdown: không xoá thẳng bảng items; vào thùng rác rồi xoá vĩnh viễn (015).
+select lives_ok(format('select public.trash_item(%L), public.trash_item(%L)', tests.item('l_del'), tests.item('f_del')),
+  'Mục lesson và pdf vào thùng rác');
+select lives_ok(format('select public.purge_item(%L), public.purge_item(%L)', tests.item('l_del'), tests.item('f_del')),
   'Xoá mục lesson và pdf');
 reset role;
 select is((select count(*)::int from public.lessons where item_id = tests.item('l_del'))

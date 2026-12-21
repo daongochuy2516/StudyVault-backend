@@ -25,6 +25,8 @@ const h = vi.hoisted(() => {
     handler: null as unknown as (req: unknown) => Promise<unknown>,
     users: [] as Array<Record<string, unknown>>,
     tables: {} as Record<string, Record<string, unknown> | null>,
+    isAdmin: true,
+    listUsersError: null as { message: string } | null,
     calls: {
       resetPasswordForEmail: [] as unknown[][],
       generateLink: [] as unknown[],
@@ -42,7 +44,7 @@ const h = vi.hoisted(() => {
         return { error: null };
       },
       admin: {
-        listUsers: async () => ({ data: { users: state.users }, error: null }),
+        listUsers: async () => ({ data: { users: state.users }, error: state.listUsersError }),
         createUser: async (attrs: unknown) => {
           state.calls.createUser.push(attrs);
           return { data: { user: { id: 'new-user' } }, error: null };
@@ -92,7 +94,7 @@ vi.mock('../../supabase/functions/_shared/http.ts', () => ({
     req.origin && ['http://localhost:5173', 'http://localhost:4173'].includes(req.origin)
       ? { 'access-control-allow-origin': req.origin }
       : {},
-  callerClient: () => ({ rpc: async () => ({ data: true, error: null }) }),
+  callerClient: () => ({ rpc: async () => ({ data: h.state.isAdmin, error: null }) }),
   serviceClient: (headers?: unknown) => {
     h.state.calls.serviceHeaders.push(headers);
     return h.svc;
@@ -117,6 +119,8 @@ beforeAll(async () => {
 beforeEach(() => {
   h.state.users = [];
   h.state.tables = {};
+  h.state.isAdmin = true;
+  h.state.listUsersError = null;
   for (const list of Object.values(h.state.calls)) list.length = 0;
 });
 
@@ -297,5 +301,31 @@ describe('admin-users: ghi đúng admin vào nhật ký (017_audit, D-43)', () =
     expect(h.state.calls.serviceHeaders).toEqual([undefined]);
     expect(h.state.calls.deleteUser).toEqual([TARGET]);
     expect(h.state.calls.rpc).toEqual([]);
+  });
+});
+
+describe('admin-users: health (trang tình trạng, P6-23)', () => {
+  it('admin: Auth admin API trả lời → ok, có độ trễ và cờ SMTP', async () => {
+    const r = await call({ body: { action: 'health' } });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ ok: true, smtp: true });
+    expect(typeof r.body.latencyMs).toBe('number');
+  });
+
+  it('Auth lỗi: ok false, không ném, không lộ chi tiết lỗi', async () => {
+    h.state.listUsersError = { message: 'connection refused 10.0.0.5:9999' };
+    const r = await call({ body: { action: 'health' } });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ ok: false, error: 'auth' });
+    expect(JSON.stringify(r.body)).not.toContain('10.0.0.5');
+  });
+
+  it('không phải admin: 403, không gọi Auth', async () => {
+    h.state.isAdmin = false;
+    expect(await rejected({ body: { action: 'health' } })).toMatchObject({
+      status: 403,
+      code: 'forbidden',
+    });
+    expect(h.state.calls.serviceHeaders).toEqual([]);
   });
 });

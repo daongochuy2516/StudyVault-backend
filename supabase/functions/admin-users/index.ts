@@ -8,6 +8,7 @@
 // POST { action: 'reset-password', id, password }
 // POST { action: 'delete', id }
 // POST { action: 'capabilities' }                     → { smtp } (P6-06, D-48)
+// POST { action: 'health' }                           → { ok, latencyMs, smtp } (P6-23, D-47)
 // POST { action: 'invite', email, display_name, role, space_id?, delivery? }
 // POST { action: 'send-link', email, delivery? }       → gửi lại / lấy lại liên kết đặt mật khẩu
 //   chỉ cho tài khoản còn chờ kích hoạt (sv_welcome hoặc chưa đăng nhập lần nào), không cho admin
@@ -299,6 +300,25 @@ serve('admin-users', async (req) => {
 
     case 'capabilities':
       return json(req, { smtp: SMTP_CONFIGURED });
+
+    // Trang tình trạng (P6-23, D-47): Edge Function chạy, service_role gọi được Auth admin API.
+    // Lỗi Auth trả ok: false (không ném) để trang hiện độ trễ; không trả chi tiết lỗi.
+    case 'health': {
+      const started = Date.now();
+      try {
+        const { error } = await svc.auth.admin.listUsers({ page: 1, perPage: 1 });
+        const latencyMs = Date.now() - started;
+        if (error) return json(req, { ok: false, latencyMs, smtp: SMTP_CONFIGURED, error: 'auth' });
+        return json(req, { ok: true, latencyMs, smtp: SMTP_CONFIGURED });
+      } catch {
+        return json(req, {
+          ok: false,
+          latencyMs: Date.now() - started,
+          smtp: SMTP_CONFIGURED,
+          error: 'auth',
+        });
+      }
+    }
 
     case 'invite': {
       // Đường "admin cấp" (D-18): app_metadata.provisioned_by nên handle_new_user cho qua mà không

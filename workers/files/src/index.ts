@@ -132,6 +132,13 @@ async function handleSigned(req: Request, env: Env, url: URL, origin: string | n
   return relay(upstream, out, area === 'content');
 }
 
+// Ảnh công khai (bìa): tên file luôn chứa uuid (đổi ảnh = file mới) nên trình duyệt cache lâu được.
+// Bản trong cache của Worker (Cache API, theo từng trung tâm dữ liệu) chỉ giữ PUBLIC_EDGE_TTL_S: gỡ
+// một ảnh khỏi R2 (ảnh không phù hợp, không gian bị xoá hẳn) thì sau tối đa chừng ấy giây không
+// còn ai mới tải được, không phải đợi cả năm.
+const PUBLIC_BROWSER_CACHE = 'public, max-age=31536000, immutable';
+const PUBLIC_EDGE_TTL_S = 3600;
+
 async function handlePublic(req: Request, env: Env, url: URL, ctx: ExecutionContext) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return plain(405, 'method', null);
   let path: string;
@@ -147,7 +154,11 @@ async function handlePublic(req: Request, env: Env, url: URL, ctx: ExecutionCont
   const cacheable = req.method === 'GET' && !req.headers.has('range');
   if (cacheable) {
     const hit = await cache.match(cacheKey);
-    if (hit) return hit;
+    if (hit) {
+      const res = new Response(hit.body, hit);
+      res.headers.set('cache-control', PUBLIC_BROWSER_CACHE);
+      return res;
+    }
   }
 
   const r2 = new AwsClient({
@@ -172,10 +183,13 @@ async function handlePublic(req: Request, env: Env, url: URL, ctx: ExecutionCont
     );
   }
   const out = corsHeaders(null, true);
-  // Tên file ảnh công khai luôn chứa uuid (đổi ảnh = file mới), nên cache vĩnh viễn được.
-  out.set('cache-control', 'public, max-age=31536000, immutable');
+  out.set('cache-control', PUBLIC_BROWSER_CACHE);
   const res = relay(upstream, out, false);
-  if (cacheable && upstream.status === 200) ctx.waitUntil(cache.put(cacheKey, res.clone()));
+  if (cacheable && upstream.status === 200) {
+    const edge = new Response(res.clone().body, res);
+    edge.headers.set('cache-control', `public, max-age=${PUBLIC_EDGE_TTL_S}`);
+    ctx.waitUntil(cache.put(cacheKey, edge));
+  }
   return res;
 }
 

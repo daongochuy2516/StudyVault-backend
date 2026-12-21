@@ -408,17 +408,20 @@ select results_eq(
   $$ values ('https://example.com/k'::text, 'Ghi chú'::text, tests.uid('coeditor')) $$,
   'Link: cùng URL, ghi chú; người tạo = người cùng sửa');
 
--- 7. Nhân bản cả không gian (người cùng sửa, editor) -------------------------------------------
+-- 7. Nhân bản cả không gian (chủ không gian; người cùng sửa bị chặn từ 022) --------------------
 
 select tests.login('coeditor');
+select is(tests.err($$ select public.duplicate_space(tests.id('A'), 'dup-a-co', 'A co') $$),
+          'forbidden', 'Người cùng sửa không nhân bản được cả không gian (022: chỉ người quản lý)');
+select tests.login('owner');
 select is(tests.keep('sA', $$ select public.duplicate_space(tests.id('A'), 'dup-a-copy', 'A copy') $$),
-          'ok', 'Người cùng sửa (editor) nhân bản được cả không gian');
+          'ok', 'Chủ không gian (editor) nhân bản được cả không gian');
 reset role;
 select results_eq(
   $$ select visibility, status, owner_id, password_version, published_at is null, title,
             description_md, accent, icon, listed, grant_ttl, sort_order
      from public.spaces where id = tests.new_id('sA') $$,
-  $$ values ('private'::text, 'draft'::text, tests.uid('coeditor'), 0, true, 'A copy'::text,
+  $$ values ('private'::text, 'draft'::text, tests.uid('owner'), 0, true, 'A copy'::text,
              'Mô tả A'::text, 'rose'::text, 'A'::text, false, interval '7 days', 0) $$,
   'Không gian mới: private, nháp, chủ = người gọi, password_version 0; giữ mô tả, màu, biểu tượng');
 select is((select count(*)::int from public.space_secrets where space_id = tests.new_id('sA')), 0,
@@ -469,7 +472,7 @@ select is((select count(*)::int from public.attempts a join public.items i on i.
           + (select count(*)::int from public.import_runs where space_id = tests.new_id('sA')), 0,
           'Không gian mới: không có lượt làm, ghi chú, lịch sử nhập');
 
-select tests.login('coeditor');
+select tests.login('owner');
 select ok(public.can_manage_space(tests.new_id('sA')), 'Người nhân bản quản lý được không gian mới');
 select is(tests.err($$ select public.duplicate_space(tests.id('A'), 'dup-a-copy', 'A copy') $$),
           'slug_taken', 'Nhân bản lại cùng slug: slug_taken');

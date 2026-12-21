@@ -31,9 +31,13 @@ export function previewAncestor(req: Request): string | null {
 
 /**
  * CSP của loader. Nội dung (trang cũ tự chứa) được chạy script inline, eval, tải ảnh/font/script
- * https, nhưng không kết nối mạng (connect-src 'none': không gọi được API Supabase hay gửi dữ
- * liệu bằng fetch/XHR/WebSocket), không gửi form, chỉ app mới nhúng được. `sandbox` lặp lại cờ
- * của iframe phòng khi ai đó mở /loader trực tiếp.
+ * https, nhưng không gọi API (connect-src 'none': không fetch/XHR/WebSocket/beacon), không gửi
+ * form, chỉ app mới nhúng được. `sandbox` lặp lại cờ của iframe phòng khi ai đó mở /loader trực
+ * tiếp.
+ * Rủi ro đã chấp nhận (D-31, 10-security-and-privacy.md): img-src / script-src / frame-src https: và
+ * allow-popups vẫn để trang gửi dữ liệu ra ngoài bằng yêu cầu GET (ảnh, script, iframe, cửa sổ bật
+ * lên), tức là biết ai mở trang (IP, giờ) và có thể vẽ form giả rồi gửi chữ gõ vào qua URL. Trang
+ * không đọc được phiên hay dữ liệu của app (origin mờ, không allow-same-origin).
  */
 export function loaderCsp(ancestors: string[]): string {
   return [
