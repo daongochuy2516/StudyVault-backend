@@ -76,6 +76,17 @@ services:
       # Tin được header này vì mọi cổng chỉ mở trên 127.0.0.1, đường duy nhất từ ngoài vào là Cloudflare
       # (Cloudflare ghi đè CF-Connecting-IP do client tự gửi).
       GOTRUE_RATE_LIMIT_HEADER: CF-Connecting-IP
+      # Thư (P6-06, D-48, D-58): mẫu tiếng Việt lấy từ frontend (link /auth/confirm + token_hash).
+      # Chỉ dùng khi GoTrue thật sự gửi thư (SMTP_* trong .env); để sẵn không ảnh hưởng gì.
+      GOTRUE_MAILER_TEMPLATES_INVITE: https://studyvault.daongochuy.qzz.io/email-templates/invite.html
+      GOTRUE_MAILER_TEMPLATES_CONFIRMATION: https://studyvault.daongochuy.qzz.io/email-templates/confirmation.html
+      GOTRUE_MAILER_TEMPLATES_RECOVERY: https://studyvault.daongochuy.qzz.io/email-templates/recovery.html
+      GOTRUE_MAILER_TEMPLATES_MAGIC_LINK: https://studyvault.daongochuy.qzz.io/email-templates/magic-link.html
+      GOTRUE_MAILER_SUBJECTS_INVITE: 'Lời mời tham gia StudyVault'
+      GOTRUE_MAILER_SUBJECTS_CONFIRMATION: 'Xác nhận email StudyVault'
+      GOTRUE_MAILER_SUBJECTS_RECOVERY: 'StudyVault: đặt mật khẩu'
+      GOTRUE_MAILER_SUBJECTS_MAGIC_LINK: 'Đăng nhập StudyVault'
+      GOTRUE_RATE_LIMIT_EMAIL_SENT: ${STUDYVAULT_RATE_LIMIT_EMAIL_SENT:-30}
 
   # Edge Function `files` (D-28): file nằm trên Cloudflare R2 (bucket được cấp), mọi key dưới
   # tiền tố studyvault/. Giá trị STUDYVAULT_R2_* ở .env (bí mật). Thiếu biến thì `files` trả 503.
@@ -87,3 +98,5 @@ services:
       R2_SECRET_ACCESS_KEY: ${STUDYVAULT_R2_SECRET_ACCESS_KEY:-}
       R2_PREFIX: studyvault/
       FILES_BASE_URL: https://stvfiles.daongochuy.qzz.io
+      # admin-users gửi thư mời / đặt lại mật khẩu khi true (P6-06); false = chỉ trả liên kết.
+      SMTP_CONFIGURED: ${SMTP_CONFIGURED:-false}
