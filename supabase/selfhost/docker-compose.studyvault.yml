@@ -100,3 +100,10 @@ services:
       FILES_BASE_URL: https://stvfiles.daongochuy.qzz.io
       # admin-users gửi thư mời / đặt lại mật khẩu khi true (P6-06); false = chỉ trả liên kết.
       SMTP_CONFIGURED: ${SMTP_CONFIGURED:-false}
+      # Khôi phục từ R2 (D-67): email các admin được phép, cách nhau bằng dấu phẩy. Chỉ sửa được
+      # trong .env trên máy chủ; trống = tắt hẳn. restore-r2.sh tự đọc lại biến này lần nữa.
+      STUDYVAULT_RESTORE_ADMINS: ${STUDYVAULT_RESTORE_ADMINS:-}
+      # Gửi mã OTP qua HTTP API của Resend, dùng lại khoá SMTP (SMTP_PASS của Resend là API key).
+      MAIL_HOST: ${SMTP_HOST:-}
+      MAIL_API_KEY: ${SMTP_PASS:-}
+      MAIL_FROM: ${SMTP_ADMIN_EMAIL:-}

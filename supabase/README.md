@@ -11,7 +11,10 @@ Các lệnh dưới đây chạy trên VPS (Ubuntu 24.04, user `ubuntu`) nếu k
 ├─ supabase-project/   bộ Docker Compose đang chạy (.env, volumes/ chứa dữ liệu DB và Storage)
 │  ├─ docker-compose.studyvault.yml   lớp phủ (mục 1.4)
 │  └─ volumes/studyvault/edge-gw/     cấu hình edge-gw (mục 1.4)
-└─ backup.sh           script sao lưu (cron root)
+├─ backup.sh           script sao lưu (cron root)
+├─ backup-r2.sh        đẩy bản sao lưu lên R2 khi admin bấm (cron root mỗi phút)
+├─ restore-r2.sh       khôi phục từ R2 (cron root mỗi phút, hoặc chạy tay)
+└─ backup-r2.key       khoá mã hoá bản sao lưu (root, 600; phải có một bản ở nơi khác)
 ```
 
 ```
@@ -242,6 +245,7 @@ Lệnh chạy bằng role `postgres` (giống SQL Editor của bản cloud và C
 | [`026_legacy_answer_retire.sql`](migrations/026_legacy_answer_retire.sql) | Bỏ đường đáp án cũ (D-51, batch E bước 2, P6-33): `get_quiz` cho người không sửa được luôn trả `answer` / `explanation_md` null (mọi quiz), bỏ `ops_touch('legacy.get_quiz.viewer')`, về lại stable; `get_embedded_questions` luôn `answer` / `explanation_md` null với mọi người (kể cả người sửa được; chấm bằng `check_embedded_answers`); `export_quiz` của người không sửa được → `forbidden` (quiz kín giữ detail `secret_quiz`); `submit_attempt` mode `exam` của người không sửa được → `forbidden` `exam_server_only` trên mọi quiz (bài thi chỉ qua `submit_exam`). Người sửa được giữ nguyên `get_quiz` / `export_quiz` / `submit_attempt`. Không xoá / sửa dữ liệu. Chỉ chạy khi bản frontend batch E đã deploy ≥ 48 giờ và bộ đếm `legacy.get_quiz.viewer` thôi tăng; tab bản cũ hơn batch E hỏng trang học quiz tới khi tải lại | 6 |
 | [`027_backup_requests.sql`](migrations/027_backup_requests.sql) | Nút "Sao lưu lên R2" (P6-34, D-59): bảng `backup_requests` (RLS bật, không policy, không cấp cho client; mỗi lúc một yêu cầu chờ / đang chạy); RPC admin `request_backup()` (đang có yêu cầu mở thì trả lại nó; 5 phút một lần, `rate_limited` detail = số giây), `list_backups(p_limit)`; hàm cho máy chủ `backup_claim()` (đang chạy > 30 phút → `failed` `timeout`) và `backup_finish(...)`, chỉ `supabase_admin` gọi từ `selfhost/backup-r2.sh` (cron root mỗi phút) | 6 |
 | [`028_open_bank.sql`](migrations/028_open_bank.sql) | Công tắc "Cho người học xem toàn bộ kho đáp án" (D-66): `quiz_settings_clean` nhận thêm khoá `openBank` (boolean, thiếu = tắt). Không đổi dữ liệu server gửi: quiz kín vẫn kín |
+| [`029_restore_requests.sql`](migrations/029_restore_requests.sql) | Khôi phục từ bản sao lưu R2, xác nhận bằng OTP (P6-35, D-67): bảng `restore_requests` (RLS bật, không policy, không vai trò API nào đọc / ghi thẳng; mã chỉ lưu HMAC); hàm cho `service_role` (Edge Function `restore`) `restore_code_create`, `restore_code_cancel`, `restore_code_confirm`, `restore_list`; hàm cho máy chủ (`supabase_admin`, `selfhost/restore-r2.sh`) `restore_claim`, `restore_finish`, `restore_log`. Mã sống 10 phút, sai tối đa 5 lần, ≥ 60 giây giữa hai mã, ≤ 5 mã / giờ | 6 |
 
 Kiểm tra đã chạy tới đâu: `npm run db -- status`, hoặc `select * from public.app_migrations order by id;`.
 
@@ -278,6 +282,7 @@ SMTP: để giá trị giả mặc định. Xác nhận email đã tắt, nên M
 | Function | Làm gì |
 | --- | --- |
 | `admin-users` | Admin tạo / sửa / khoá / đặt lại mật khẩu / xoá tài khoản (kiểm `is_admin()` bằng JWT người gọi rồi mới dùng `service_role`). Thêm cho P6-06 (D-48): `capabilities` (`{ smtp }`), `invite` (tạo tài khoản không mật khẩu + liên kết `/welcome`, gửi thư khi `SMTP_CONFIGURED=true` hoặc trả liên kết cho admin), `send-link` (chỉ tài khoản còn chờ kích hoạt, `409 not_pending` với tài khoản đang dùng hay admin). Env: `SMTP_CONFIGURED`, `STUDYVAULT_SITE_URL` |
+| `restore` | Khôi phục từ bản sao lưu R2 (D-67): kiểm admin tin cậy (`STUDYVAULT_RESTORE_ADMINS` trong `.env`), gửi mã OTP qua email, xếp yêu cầu cho `restore-r2.sh`. Env: `STUDYVAULT_RESTORE_ADMINS`; thư dùng lại `SMTP_HOST` / `SMTP_PASS` / `SMTP_ADMIN_EMAIL` (chỉ hỗ trợ Resend) |
 | `files` | Ký URL R2: `sign-download`, `sign-upload`, `delete`; chép trên R2 khi nhân bản: `copy` (D-44). Quyền do hàm Postgres trong `004_files.sql` quyết, gọi bằng JWT người gọi |
 
 Mã nằm ở [`functions/`](functions/) (`_shared/` dùng chung). Triển khai từ máy dev:
@@ -361,8 +366,8 @@ Frontend chạy ở `https://studyvault.daongochuy.qzz.io` (D-25), do Worker `st
 | Xem trạng thái / log | `docker compose ps`, `sh run.sh logs auth` (hoặc `rest`, `storage`, `functions`, `db`) |
 | Khởi động lại | `sh run.sh restart`; đổi `.env` thì `sh run.sh recreate` |
 | Nâng cấp Supabase | Sao lưu trước (`sudo /home/ubuntu/workspace/studyvault/backup.sh`), rồi `sh update.sh --dry-run` → `sh update.sh` → `sh run.sh pull` → `sh run.sh recreate`. `update.sh` chỉ sao lưu file cấu hình, không sao lưu dữ liệu. Sau đó so tag `envoyproxy/envoy` của `api-gw` trong `docker-compose.yml` với `edge-gw` trong lớp phủ: khác thì sửa lớp phủ cho bằng (hai bên phải chuẩn hoá đường dẫn giống hệt nhau) |
-| Khôi phục database | `docker exec -i -e PGPASSWORD=<POSTGRES_PASSWORD> supabase-db pg_restore -h 127.0.0.1 -U supabase_admin -d postgres --clean --if-exists < db-....dump`. **Chưa thử**: phải thử một lần trên máy khác trước MVP |
-| Khôi phục Storage | Dừng (`sh run.sh stop`), giải nén `storage-....tgz` vào `volumes/`, rồi chạy lại |
+| Khôi phục từ R2 | Trên web: `/admin/status` → "Khôi phục từ R2" (admin tin cậy + mã OTP). Trên máy chủ: `sudo ../restore-r2.sh --list`, rồi `sudo ../restore-r2.sh --key <tên bản>` (hoặc `--file <file .tar.enc>`). Lỗi thì tự quay về dữ liệu cũ. Chi tiết: [deployment-and-ops §5.1](https://github.com/daongochuy2516/StudyVault/blob/main/docs/project/plan/deployment-and-ops.md) |
+| Khôi phục từ file trong `/var/backups/studyvault` | Gói lại đúng dạng của R2 rồi dùng `--file`: `sudo sh -c 'cd /var/backups/studyvault && tar -cf - db-<stamp>.dump storage-<stamp>.tgz \| openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass file:/home/ubuntu/workspace/studyvault/backup-r2.key -out /root/sv.tar.enc'` |
 | Đổi mật khẩu Postgres | `sh utils/db-passwd.sh` rồi `sh run.sh recreate` |
 | Lộ secret key | `sh utils/rotate-new-api-keys.sh --update-env` → `sh run.sh recreate`; nếu publishable key cũng đổi thì sửa `frontend/.env.deploy.local` rồi `npm run deploy` |
 | Đổi mật khẩu Studio | Sửa `DASHBOARD_PASSWORD` trong `.env` rồi `sh run.sh recreate` (api-gw và edge-gw cùng đọc biến này) |
