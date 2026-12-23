@@ -5,7 +5,7 @@
 --                ấy, bỏ qua time_limit_s trình duyệt gửi. Phiên đang mở giữ giờ lúc bắt đầu.
 --             2. Phiên của quiz đó mang cờ exam_sessions.time_fixed ("phiên strict"; `strict` là từ
 --                khoá PL/pgSQL, không làm tên cột được): không tạo muộn được (forbidden, detail
---                online_start_required); được lưu nháp nhiều lần (strict_saves); quá hạn +
+--                online_start_required) và chỉ mở cho trang gửi `strict: true`; được lưu nháp nhiều lần (strict_saves); quá hạn +
 --                strict_grace_s (chờ mạng) thì chỉ chấm câu đã lưu.
 --             3. Job `studyvault-finalize-exams` mỗi phút nộp thay các phiên strict đã quá hạn (người
 --                học đóng trang / mất mạng), cờ auto_submitted.
@@ -329,6 +329,11 @@ begin
   if v_fixed is not null then
     if p_lazy then
       raise exception 'forbidden' using errcode = '42501', detail = 'online_start_required';
+    end if;
+    -- Trang bản cũ (tab / PWA chưa cập nhật) không gửi `strict`: nó không theo giờ server, không tự
+    -- lưu, tới hạn sẽ bị chấm trắng. Từ chối bằng detail mà bản cũ đã có câu báo "Tải lại trang".
+    if (p_payload -> 'strict') is distinct from 'true'::jsonb then
+      raise exception 'forbidden' using errcode = '42501', detail = 'exam_server_only';
     end if;
     v_time_limit := v_fixed;
   end if;

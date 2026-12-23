@@ -132,19 +132,24 @@ select is((select count(*)::int
 select tests.login('member');
 select tests.put('s1', tests.call('start_exam', jsonb_build_object('quiz_id', tests.id('qf'),
   'client_id', gen_random_uuid(), 'question_ids', tests.ids(array['f1', 'f2']),
-  'time_limit_s', 36000)));
+  'time_limit_s', 36000, 'strict', true)));
 select ok((tests.get('s1') ->> 'time_limit_s')::int = 2700 and tests.get('s1') -> 'strict' = 'true'
           and (tests.get('s1') ->> 'deadline_at')::timestamptz
               = (tests.get('s1') ->> 'started_at')::timestamptz + interval '45 minutes',
   'Bỏ qua 10 giờ trình duyệt gửi, dùng 45 phút của quiz');
 select tests.put('s2', tests.call('start_exam', jsonb_build_object('quiz_id', tests.id('qf'),
-  'client_id', gen_random_uuid(), 'question_ids', tests.ids(array['f1', 'f2']))));
+  'client_id', gen_random_uuid(), 'question_ids', tests.ids(array['f1', 'f2']), 'strict', true)));
 select is((tests.get('s2') ->> 'time_limit_s')::int, 2700, 'Không gửi giới hạn vẫn bị cố định');
 select is(tests.call('submit_exam', jsonb_build_object('quiz_id', tests.id('qf'),
     'client_id', gen_random_uuid(), 'question_ids', tests.ids(array['f1']),
     'started_at', now(), 'answers', tests.ans('f1', 'a'))),
   '{"error":"forbidden","detail":"online_start_required"}'::jsonb,
   'Không tạo phiên muộn lúc nộp');
+
+select is(tests.call('start_exam', jsonb_build_object('quiz_id', tests.id('qf'),
+    'client_id', gen_random_uuid(), 'question_ids', tests.ids(array['f1']), 'time_limit_s', 2700)),
+  '{"error":"forbidden","detail":"exam_server_only"}'::jsonb,
+  'Trang bản cũ (không gửi strict): báo tải lại trang, không mở phiên rồi chấm trắng');
 
 -- Giờ server khi mở lại trang
 select ok(e ->> 'server_now' is not null and e -> 'strict' = 'true' and e -> 'submitted' = 'false'
@@ -200,12 +205,13 @@ select is((select a.finished_at from public.attempts a join public.exam_sessions
 
 select tests.login('member');
 select tests.put('s3', tests.call('start_exam', jsonb_build_object('quiz_id', tests.id('qf'),
-  'client_id', gen_random_uuid(), 'question_ids', tests.ids(array['f1', 'f2']))));
+  'client_id', gen_random_uuid(), 'question_ids', tests.ids(array['f1', 'f2']), 'strict', true)));
 select tests.call('submit_exam', jsonb_build_object('session_id', tests.sid('s3'), 'final', false,
   'answers', tests.ans('f2', 'a')));
 select tests.login('visitor');
 select tests.put('g1', tests.call('start_exam', jsonb_build_object('quiz_id', tests.id('qk'),
-  'secret', repeat('ab', 32), 'question_ids', tests.ids(array['k1']), 'time_limit_s', null)));
+  'secret', repeat('ab', 32), 'question_ids', tests.ids(array['k1']), 'time_limit_s', null,
+  'strict', true)));
 select is((tests.get('g1') ->> 'time_limit_s')::int, 600, 'Khách, quiz kín: cũng bị cố định');
 select is(tests.call('submit_exam', jsonb_build_object('session_id', tests.sid('g1'),
     'secret', repeat('ab', 32), 'final', false, 'answers', tests.ans('k1', 'a'))) -> 'final',
