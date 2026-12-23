@@ -313,7 +313,7 @@ Mọi object nằm dưới tiền tố `studyvault/` (`content/` riêng tư, `pu
 
    Đổi tên miền frontend thì sửa `ALLOWED_ORIGINS` trong `cloudflare.config.ts` (và danh sách tương tự trong `functions/_shared/http.ts`) rồi deploy lại cả hai.
 
-3. CSP trong `netlify.toml` đã có `https://stvfiles.daongochuy.qzz.io` ở `img-src`, `media-src`, `connect-src`, `frame-src`.
+3. CSP trong `public/_headers` của frontend đã có `https://stvfiles.daongochuy.qzz.io` ở `img-src`, `media-src`, `connect-src`, `frame-src`.
 
 ### 4.3 Admin đầu tiên (P1-08)
 
@@ -333,7 +333,7 @@ Từ đó tạo tài khoản ở `/admin/users` (đặt `provisioned_by = 'admin
 
 ## 5. Biến môi trường
 
-Netlify → Site configuration → Environment variables (áp cho cả Production và Deploy Previews, vì chỉ có một bản prod):
+Đặt trong `frontend/.env.deploy.local` (không commit), `npm run deploy` đọc khi dựng bản production (D-64):
 
 | Biến | Giá trị |
 | --- | --- |
@@ -343,9 +343,9 @@ Netlify → Site configuration → Environment variables (áp cho cả Productio
 
 Máy dev: chép `.env.example` thành `.env.local` ở thư mục gốc rồi điền như trên.
 
-Frontend chạy ở `https://studyvault.daongochuy.qzz.io` (D-25): trong Netlify vào **Domain management → Add a domain** nhập tên miền này; trong Cloudflare DNS thêm `CNAME studyvault → <tên-site>.netlify.app` ở chế độ **DNS only** (mây xám) để Netlify tự cấp chứng chỉ HTTPS. Backend `stvapi` đi qua tunnel, tách riêng.
+Frontend chạy ở `https://studyvault.daongochuy.qzz.io` (D-25), do Worker `studyvault-web` phục vụ: tên miền khai trong `domains` của `frontend/worker/cloudflare.config.ts`, Cloudflare tự tạo bản ghi DNS và chứng chỉ khi deploy. Tên miền đang có bản ghi `CNAME` khác thì phải thay bản ghi đó. Backend `stvapi` đi qua tunnel, tách riêng.
 
-Đổi tên miền API thì sửa cả CSP trong `netlify.toml` (`img-src`, `connect-src`). Đổi tên miền frontend thì sửa `SITE_URL` (mục 1.3) rồi `sh run.sh recreate auth`, và thêm tên miền mới vào danh sách hostname của widget Turnstile.
+Đổi tên miền API thì sửa cả CSP trong `public/_headers` và `netlify.toml` của frontend (`img-src`, `connect-src`). Đổi tên miền frontend thì sửa `SITE_URL` (mục 1.3) rồi `sh run.sh recreate auth`, và thêm tên miền mới vào danh sách hostname của widget Turnstile.
 
 ## 6. Dành cho người phát triển
 
@@ -363,6 +363,6 @@ Frontend chạy ở `https://studyvault.daongochuy.qzz.io` (D-25): trong Netlify
 | Khôi phục database | `docker exec -i -e PGPASSWORD=<POSTGRES_PASSWORD> supabase-db pg_restore -h 127.0.0.1 -U supabase_admin -d postgres --clean --if-exists < db-....dump`. **Chưa thử**: phải thử một lần trên máy khác trước MVP |
 | Khôi phục Storage | Dừng (`sh run.sh stop`), giải nén `storage-....tgz` vào `volumes/`, rồi chạy lại |
 | Đổi mật khẩu Postgres | `sh utils/db-passwd.sh` rồi `sh run.sh recreate` |
-| Lộ secret key | `sh utils/rotate-new-api-keys.sh --update-env` → `sh run.sh recreate`; nếu publishable key cũng đổi thì cập nhật lên Netlify |
+| Lộ secret key | `sh utils/rotate-new-api-keys.sh --update-env` → `sh run.sh recreate`; nếu publishable key cũng đổi thì sửa `frontend/.env.deploy.local` rồi `npm run deploy` |
 | Đổi mật khẩu Studio | Sửa `DASHBOARD_PASSWORD` trong `.env` rồi `sh run.sh recreate` (api-gw và edge-gw cùng đọc biến này) |
 | Xem ai vào Studio | `docker logs supabase-edge-gw \| grep '^studio'` (IP thật từ `CF-Connecting-IP`), và Zero Trust → Logs → Access |
