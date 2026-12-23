@@ -1,6 +1,6 @@
 # Cài database StudyVault (Supabase self-host)
 
-Supabase chạy bằng Docker Compose trên VPS riêng, ra Internet qua Cloudflare Tunnel: API tại `https://stvapi.daongochuy.qzz.io` ([D-24](https://github.com/daongochuy2516/StudyVault/blob/main/docs/project/baseline/12-decisions.md)), Studio tại `https://stvstudio.daongochuy.qzz.io` sau Cloudflare Access ([D-26](https://github.com/daongochuy2516/StudyVault/blob/main/docs/project/baseline/12-decisions.md)). Làm theo thứ tự từ trên xuống là dựng được database giống hệt bản đang chạy. Quy ước migration: [D-17](https://github.com/daongochuy2516/StudyVault/blob/main/docs/project/baseline/12-decisions.md), chỉ có một bản prod: [D-19](https://github.com/daongochuy2516/StudyVault/blob/main/docs/project/baseline/12-decisions.md).
+Supabase chạy bằng Docker Compose trên VPS riêng, ra Internet qua Cloudflare Tunnel: API tại `https://stvapi.daongochuy.qzz.io` ([D-24](https://github.com/daongochuy2516/StudyVault/blob/main/docs/project/baseline/12-decisions.md)), Studio tại `https://stvstudio.daongochuy.qzz.io` sau Cloudflare Access ([D-26](https://github.com/daongochuy2516/StudyVault/blob/main/docs/project/baseline/12-decisions.md)). Làm theo thứ tự từ trên xuống là dựng được một bản mới, trống. **Chuyển máy hoặc dựng lại kèm dữ liệu cũ** thì theo [playbook cài lại](https://github.com/daongochuy2516/StudyVault/blob/main/docs/project/plan/reinstall-playbook.md). Quy ước migration: [D-17](https://github.com/daongochuy2516/StudyVault/blob/main/docs/project/baseline/12-decisions.md), chỉ có một bản prod: [D-19](https://github.com/daongochuy2516/StudyVault/blob/main/docs/project/baseline/12-decisions.md).
 
 Các lệnh dưới đây chạy trên VPS (Ubuntu 24.04, user `ubuntu`) nếu không ghi khác. `<ip>` là IP của VPS.
 
@@ -61,6 +61,8 @@ printf 'ref=self-hosted/v0.8.6\n' > .supabase-version
 
 ### 1.3 Điền `.env`
 
+**Đang dựng lại từ bản sao lưu thì chép `.env` cũ vào, bỏ qua mục này.**
+
 Sinh khoá (hai script ghi thẳng vào `.env`, bản cũ giữ ở `.env.old`):
 
 ```bash
@@ -92,18 +94,35 @@ SITE_URL=https://studyvault.daongochuy.qzz.io
 # và build PR từ fork thì người ngoài có origin được GoTrue chuyển hướng tới, token trong link
 # đặt lại mật khẩu / mời rơi vào JS của họ (chiếm tài khoản). Cần thử link email ở preview thì thêm
 # đúng một URL rồi gỡ sau.
-ADDITIONAL_REDIRECT_URLS=http://localhost:5173/**,https://studyvault-441.netlify.app/**
+ADDITIONAL_REDIRECT_URLS=http://localhost:5173/**,https://studyvault-441.netlify.app/**,https://studyvault.daongochuy.qzz.io/**
 
 # Auth (mục 3)
 DISABLE_SIGNUP=false
 ENABLE_EMAIL_SIGNUP=true
-ENABLE_EMAIL_AUTOCONFIRM=true
+# false = bắt xác nhận email, cần SMTP bên dưới. Chưa có SMTP thì để true
+ENABLE_EMAIL_AUTOCONFIRM=false
 ENABLE_ANONYMOUS_USERS=true
 ENABLE_PHONE_SIGNUP=false
 
+# Gửi thư (Resend; tên miền gửi phải xác minh SPF / DKIM ở Resend)
+SMTP_HOST=smtp.resend.com
+SMTP_PORT=465
+SMTP_USER=resend
+SMTP_PASS=                 # API key của Resend
+SMTP_ADMIN_EMAIL=          # địa chỉ gửi
+SMTP_SENDER_NAME=StudyVault
+
 # Dùng trong docker-compose.studyvault.yml
-STUDYVAULT_CAPTCHA_ENABLED=false
+SMTP_CONFIGURED=true       # Edge Function được gửi thư; chưa có SMTP thì false
+STUDYVAULT_CAPTCHA_ENABLED=true   # cần TURNSTILE_SECRET_KEY và VITE_TURNSTILE_SITE_KEY ở frontend
 TURNSTILE_SECRET_KEY=
+# File trên R2 (mục 4.2)
+STUDYVAULT_R2_ENDPOINT=
+STUDYVAULT_R2_BUCKET=
+STUDYVAULT_R2_ACCESS_KEY_ID=
+STUDYVAULT_R2_SECRET_ACCESS_KEY=
+# Email admin được khôi phục hệ thống từ R2 trên web (D-67), cách nhau bằng dấu phẩy. Trống = tắt
+STUDYVAULT_RESTORE_ADMINS=
 # Studio qua Cloudflare Access (mục 1.7). Để trống thì cổng Studio của edge-gw chặn mọi request
 CF_ACCESS_TEAM_DOMAIN=     # <team>.cloudflareaccess.com (hiện: daongochuy.cloudflareaccess.com)
 CF_ACCESS_AUD=             # Application Audience (AUD) Tag, 64 ký tự hex
@@ -201,7 +220,21 @@ sudo crontab -e
 15 3 * * * PROJECT_DIR=/home/ubuntu/workspace/studyvault/supabase-project /home/ubuntu/workspace/studyvault/backup.sh >> /var/log/studyvault-backup.log 2>&1
 ```
 
-Bản sao lưu nằm ở `/var/backups/studyvault`, giữ 14 ngày. Nó nằm trên chính VPS, nên thỉnh thoảng phải chép ra ngoài: `scp -r ubuntu@<ip>:/var/backups/studyvault .` (cần `sudo chown` thư mục hoặc chép bằng root).
+Bản sao lưu nằm ở `/var/backups/studyvault`, giữ 14 ngày, trên chính VPS.
+
+**Sao lưu ra R2 và khôi phục từ R2** (D-59, D-67): chép [`selfhost/backup-r2.sh`](selfhost/backup-r2.sh) và [`selfhost/restore-r2.sh`](selfhost/restore-r2.sh) vào cùng thư mục, `chmod +x`, rồi đặt khoá mã hoá:
+
+```bash
+# Máy mới thay máy cũ: chép lại backup-r2.key CŨ, khoá mới không mở được bản sao lưu cũ.
+# Cài lần đầu thì sinh khoá, và chép ngay một bản ra ngoài VPS:
+sudo sh -c 'umask 077; openssl rand -base64 48 > /home/ubuntu/workspace/studyvault/backup-r2.key'
+sudo crontab -e
+# thêm hai dòng:
+* * * * * PROJECT_DIR=/home/ubuntu/workspace/studyvault/supabase-project /home/ubuntu/workspace/studyvault/backup-r2.sh >> /var/log/studyvault-backup.log 2>&1
+* * * * * PROJECT_DIR=/home/ubuntu/workspace/studyvault/supabase-project /home/ubuntu/workspace/studyvault/restore-r2.sh >> /var/log/studyvault-restore.log 2>&1
+```
+
+Bản sao lưu **không** chứa `.env` và `backup-r2.key`: giữ một bản của cả hai ở nơi khác.
 
 ## 2. Chạy migration
 
@@ -267,13 +300,13 @@ Bản self-host không có trang cài đặt Auth trong Studio. Mọi cài đặ
 | --- | --- | --- |
 | Đăng ký bằng email | bật | `ENABLE_EMAIL_SIGNUP=true` |
 | Cho phép đăng ký mới | **giữ bật**: tắt là hỏng cả đăng nhập ẩn danh lẫn đăng ký bằng mã mời. Hàng rào chặn người lạ là trigger trong database (Phase 1) | `DISABLE_SIGNUP=false` |
-| Xác nhận email | tắt ([D-21](https://github.com/daongochuy2516/StudyVault/blob/main/docs/project/baseline/12-decisions.md)) | `ENABLE_EMAIL_AUTOCONFIRM=true` |
+| Xác nhận email | bật ([D-48](https://github.com/daongochuy2516/StudyVault/blob/main/docs/project/baseline/12-decisions.md)) | `ENABLE_EMAIL_AUTOCONFIRM=false` |
 | Đăng nhập ẩn danh | bật | `ENABLE_ANONYMOUS_USERS=true` |
 | Mật khẩu tối thiểu | 8 | lớp phủ, `GOTRUE_PASSWORD_MIN_LENGTH` |
-| CAPTCHA Turnstile | bật khi frontend gửi token (Phase 1) | `.env`: `STUDYVAULT_CAPTCHA_ENABLED=true`, `TURNSTILE_SECRET_KEY=<secret key>` |
+| CAPTCHA Turnstile | bật; frontend phải có `VITE_TURNSTILE_SITE_KEY`, không thì không ai đăng nhập được | `.env`: `STUDYVAULT_CAPTCHA_ENABLED=true`, `TURNSTILE_SECRET_KEY=<secret key>` |
 | Site URL, Redirect URLs | như mục 1.3 | `SITE_URL`, `ADDITIONAL_REDIRECT_URLS` |
 
-SMTP: để giá trị giả mặc định. Xác nhận email đã tắt, nên MVP không gửi mail. Khi cần thì điền `SMTP_*` bằng dịch vụ thật (ví dụ Resend) ở Phase 6.
+SMTP: prod dùng Resend (`SMTP_*` ở mục 1.3). Mẫu thư và tiêu đề nằm trong lớp phủ, tải từ frontend, nên frontend phải chạy trước. Bật / tắt cả nhóm tính năng email: [deployment-and-ops §3.4](https://github.com/daongochuy2516/StudyVault/blob/main/docs/project/plan/deployment-and-ops.md).
 
 ## 4. Edge Functions, file R2 và admin đầu tiên
 
@@ -323,6 +356,8 @@ Mọi object nằm dưới tiền tố `studyvault/` (`content/` riêng tư, `pu
 
 ### 4.3 Admin đầu tiên (P1-08)
 
+Khôi phục từ bản sao lưu thì tài khoản admin đã có sẵn, bỏ qua mục này.
+
 Chưa có admin thì `/admin/invites` chưa dùng được, nên mã mời đầu tiên tạo bằng SQL (role `postgres`, không qua RLS):
 
 ```bash
@@ -337,6 +372,17 @@ npm run db -- sql "update public.profiles set role = 'admin' where email = '<ema
 
 Từ đó tạo tài khoản ở `/admin/users` (đặt `provisioned_by = 'admin'`) hoặc bằng mã mời. **Không** dùng nút Add user của Studio: không có `provisioned_by` nên trigger từ chối.
 
+### 4.4 Worker `studyvault-sandbox` (D-31)
+
+Origin riêng `stvsandbox.daongochuy.qzz.io` để chạy trang HTML của mục `html`. Không có secret:
+
+```bash
+cd workers/sandbox && npm ci
+npx cf deploy
+```
+
+Đổi tên miền frontend thì sửa `ALLOWED_PARENT_ORIGINS` trong `cloudflare.config.ts` rồi deploy lại.
+
 ## 5. Biến môi trường
 
 Đặt trong `frontend/.env.deploy.local` (không commit), `npm run deploy` đọc khi dựng bản production (D-64):
@@ -346,6 +392,8 @@ Từ đó tạo tài khoản ở `/admin/users` (đặt `provisioned_by = 'admin
 | `VITE_SUPABASE_URL` | `https://stvapi.daongochuy.qzz.io` |
 | `VITE_SUPABASE_PUBLISHABLE_KEY` | `SUPABASE_PUBLISHABLE_KEY` (`sb_publishable_...`) từ `sh run.sh secrets`. **Không bao giờ** dùng secret key / `SERVICE_ROLE_KEY` |
 | `VITE_TURNSTILE_SITE_KEY` | site key của Turnstile |
+| `VITE_SANDBOX_ORIGIN` | `https://stvsandbox.daongochuy.qzz.io` (mục 4.4). Trống thì script trong mục HTML không chạy |
+| `VITE_EMAIL_AUTH_ENABLED` | `true` khi đã có SMTP: quên mật khẩu, mời qua email |
 
 Máy dev: chép `.env.example` thành `.env.local` ở thư mục gốc rồi điền như trên.
 
