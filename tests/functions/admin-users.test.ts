@@ -357,6 +357,26 @@ describe('admin-users: reset-password', () => {
   });
 });
 
+describe('admin-users: xác nhận email hộ (D-70)', () => {
+  const id = '00000000-0000-4000-8000-0000000000aa';
+
+  it('confirm-email chỉ xác nhận email, không đụng mật khẩu', async () => {
+    await call({ body: { action: 'confirm-email', id } });
+    expect(h.state.calls.updateUserById).toEqual([[id, { email_confirm: true }]]);
+  });
+
+  it('không phải admin hoặc id sai thì từ chối, không gọi Auth', async () => {
+    await expect(call({ body: { action: 'confirm-email', id: 'x' } })).rejects.toMatchObject({
+      code: 'invalid_id',
+    });
+    h.state.isAdmin = false;
+    await expect(call({ body: { action: 'confirm-email', id } })).rejects.toMatchObject({
+      code: 'forbidden',
+    });
+    expect(h.state.calls.updateUserById).toEqual([]);
+  });
+});
+
 describe('admin-users: ghi đúng admin vào nhật ký (017_audit, D-43)', () => {
   const ADMIN = '11111111-2222-4333-8444-555555555555';
   const TARGET = '99999999-8888-4777-8666-555555555555';

@@ -6,6 +6,7 @@
 // POST { action: 'create', email, password, display_name, role }
 // POST { action: 'update', id, role?, disabled?, display_name? }
 // POST { action: 'reset-password', id, password }
+// POST { action: 'confirm-email', id }                 → xác nhận email hộ, giữ nguyên mật khẩu (D-70)
 // POST { action: 'delete', id }
 // POST { action: 'capabilities' }                     → { smtp } (P6-06, D-48)
 // POST { action: 'health' }                           → { ok, latencyMs, smtp } (P6-23, D-47)
@@ -233,6 +234,7 @@ serve('admin-users', async (req) => {
               created_at: p.created_at,
               last_seen_at: p.last_seen_at,
               last_sign_in_at: u.last_sign_in_at ?? null,
+              email_confirmed: Boolean(u.email_confirmed_at),
               invite_code: codes.get(u.id as string) ?? null,
             };
           }),
@@ -294,6 +296,13 @@ serve('admin-users', async (req) => {
         // Người được mời chưa tự đặt mật khẩu mà admin đặt hộ: bỏ cờ chờ, frontend thôi bắt về /welcome.
         user_metadata: { sv_welcome: null },
       });
+      if (error) dbError(error);
+      return json(req, { ok: true });
+    }
+
+    // Người tự đăng ký chưa bấm link trong thư: admin bảo đảm email đúng chủ, mật khẩu giữ nguyên.
+    case 'confirm-email': {
+      const { error } = await svc.auth.admin.updateUserById(id(body.id), { email_confirm: true });
       if (error) dbError(error);
       return json(req, { ok: true });
     }
