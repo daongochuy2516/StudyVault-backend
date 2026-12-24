@@ -143,9 +143,13 @@ function auditedServiceClient(actor: string | null) {
 
 type Svc = ReturnType<typeof serviceClient>;
 
-/** Ghi nhật ký cho thao tác trong schema auth, nơi trigger 017 không thấy (032, D-71). Người làm lấy
+/** Ghi nhật ký cho thao tác trong schema auth, nơi trigger 017 không thấy (032, 033, D-71). Người làm lấy
  *  từ header x-sv-actor của `svc`. Lỗi ở đây không làm hỏng thao tác đã xong. */
-async function auditAccount(svc: Svc, uid: string, event: 'confirm_email' | 'password_reset') {
+async function auditAccount(
+  svc: Svc,
+  uid: string,
+  event: 'confirm_email' | 'password_reset' | 'create' | 'invite',
+) {
   const { error } = await svc.rpc('audit_account_event', { p_user: uid, p_event: event });
   if (error) console.warn('[admin-users] audit_account_event', error.message);
 }
@@ -268,6 +272,8 @@ serve('admin-users', async (req) => {
         app_metadata: { provisioned_by: 'admin', initial_role: r === 'admin' ? 'member' : r },
       });
       if (error) dbError(error);
+      // Trước khi phong admin: lần đổi vai trò có dòng nhật ký riêng (trigger profiles).
+      await auditAccount(svc, data.user.id, 'create');
       if (r === 'admin') {
         const { error: e2 } = await svc
           .from('profiles')
@@ -435,6 +441,7 @@ serve('admin-users', async (req) => {
         await svc.auth.admin.deleteUser(uid).catch(() => undefined);
         throw e;
       }
+      await auditAccount(svc, uid, 'invite');
       try {
         return json(req, { id: uid, ...(await welcomeLink(svc, req, to, how)) });
       } catch (e) {

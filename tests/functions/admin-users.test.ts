@@ -449,6 +449,40 @@ describe('admin-users: ghi đúng admin vào nhật ký (017_audit, D-43)', () =
   });
 });
 
+describe('admin-users: nhật ký khi tạo / mời tài khoản (D-71)', () => {
+  const invite = {
+    action: 'invite',
+    email: 'moi@vidu.vn',
+    display_name: 'Mới',
+    role: 'member',
+    delivery: 'link',
+  };
+
+  it('create và invite mỗi lần ghi đúng một sự kiện, không gửi email hay mật khẩu', async () => {
+    await call({
+      body: {
+        action: 'create',
+        email: 'a@vidu.vn',
+        password: 'matkhau-moi',
+        display_name: 'A',
+        role: 'member',
+      },
+    });
+    await call({ body: invite });
+    expect(h.state.calls.rpc).toEqual([
+      ['audit_account_event', { p_user: 'new-user', p_event: 'create' }],
+      ['audit_account_event', { p_user: 'new-user', p_event: 'invite' }],
+    ]);
+  });
+
+  it('mời hỏng trước khi tạo tài khoản thì không ghi', async () => {
+    const space_id = '00000000-0000-4000-8000-0000000000bb';
+    expect(await rejected({ body: { ...invite, space_id } })).toMatchObject({ code: 'not_found' });
+    expect(h.state.calls.createUser).toEqual([]);
+    expect(h.state.calls.rpc).toEqual([]);
+  });
+});
+
 describe('admin-users: health (trang tình trạng, P6-23)', () => {
   it('admin: Auth admin API trả lời → ok, có độ trễ và cờ SMTP', async () => {
     const r = await call({ body: { action: 'health' } });
