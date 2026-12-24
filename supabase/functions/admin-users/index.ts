@@ -288,6 +288,9 @@ serve('admin-users', async (req) => {
     case 'reset-password': {
       const { error } = await svc.auth.admin.updateUserById(id(body.id), {
         password: password(body.password),
+        // Đổi mật khẩu làm GoTrue xoá token xác nhận đang chờ: không xác nhận luôn thì người đăng ký
+        // chưa bấm link trong thư có mật khẩu mới vẫn bị chặn (email_not_confirmed) (D-70).
+        email_confirm: true,
         // Người được mời chưa tự đặt mật khẩu mà admin đặt hộ: bỏ cờ chờ, frontend thôi bắt về /welcome.
         user_metadata: { sv_welcome: null },
       });

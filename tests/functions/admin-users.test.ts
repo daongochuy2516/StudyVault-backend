@@ -347,12 +347,12 @@ describe('admin-users: send-link chỉ cho người còn chờ kích hoạt', ()
 });
 
 describe('admin-users: reset-password', () => {
-  it('admin đặt hộ mật khẩu thì bỏ cờ sv_welcome (frontend thôi bắt về /welcome)', async () => {
+  it('admin đặt hộ mật khẩu thì xác nhận email luôn (D-70) và bỏ cờ sv_welcome (thôi bắt về /welcome)', async () => {
     const id = '00000000-0000-4000-8000-0000000000aa';
     await call({ body: { action: 'reset-password', id, password: 'matkhau-moi' } });
     expect(h.state.calls.updateUserById[0]).toEqual([
       id,
-      { password: 'matkhau-moi', user_metadata: { sv_welcome: null } },
+      { password: 'matkhau-moi', email_confirm: true, user_metadata: { sv_welcome: null } },
     ]);
   });
 });
