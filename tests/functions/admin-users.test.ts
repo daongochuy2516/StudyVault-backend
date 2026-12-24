@@ -54,6 +54,12 @@ const h = vi.hoisted(() => {
           state.calls.deleteUser.push(uid);
           return { error: null };
         },
+        getUserById: async (uid: unknown) => {
+          const user = state.users.find((u) => u.id === uid);
+          return user
+            ? { data: { user }, error: null }
+            : { data: { user: null }, error: { status: 404, message: 'User not found' } };
+        },
         updateUserById: async (...args: unknown[]) => {
           state.calls.updateUserById.push(args);
           return { error: null };
@@ -349,7 +355,12 @@ describe('admin-users: send-link chỉ cho người còn chờ kích hoạt', ()
 describe('admin-users: reset-password', () => {
   it('admin đặt hộ mật khẩu thì xác nhận email luôn (D-70) và bỏ cờ sv_welcome (thôi bắt về /welcome)', async () => {
     const id = '00000000-0000-4000-8000-0000000000aa';
+    h.state.users = [{ id, email_confirmed_at: '2026-12-01T00:00:00Z' }];
     await call({ body: { action: 'reset-password', id, password: 'matkhau-moi' } });
+    // Email đã xác nhận từ trước: nhật ký chỉ có dòng đổi mật khẩu, không có mật khẩu (D-71).
+    expect(h.state.calls.rpc).toEqual([
+      ['audit_account_event', { p_user: id, p_event: 'password_reset' }],
+    ]);
     expect(h.state.calls.updateUserById[0]).toEqual([
       id,
       { password: 'matkhau-moi', email_confirm: true, user_metadata: { sv_welcome: null } },
@@ -359,10 +370,37 @@ describe('admin-users: reset-password', () => {
 
 describe('admin-users: xác nhận email hộ (D-70)', () => {
   const id = '00000000-0000-4000-8000-0000000000aa';
+  beforeEach(() => {
+    h.state.users = [{ id, email_confirmed_at: null }];
+  });
 
   it('confirm-email chỉ xác nhận email, không đụng mật khẩu', async () => {
     await call({ body: { action: 'confirm-email', id } });
     expect(h.state.calls.updateUserById).toEqual([[id, { email_confirm: true }]]);
+    expect(h.state.calls.rpc).toEqual([
+      ['audit_account_event', { p_user: id, p_event: 'confirm_email' }],
+    ]);
+  });
+
+  it('đã xác nhận rồi: không gọi Auth lần nữa, không ghi nhật ký (D-71)', async () => {
+    h.state.users = [{ id, email_confirmed_at: '2026-12-01T00:00:00Z' }];
+    await expect(call({ body: { action: 'confirm-email', id } })).resolves.toMatchObject({
+      body: { ok: true },
+    });
+    expect(h.state.calls.updateUserById).toEqual([]);
+    expect(h.state.calls.rpc).toEqual([]);
+  });
+
+  it('đặt lại mật khẩu khi chưa xác nhận: ghi cả hai việc; tài khoản lạ → user_not_found', async () => {
+    await call({ body: { action: 'reset-password', id, password: 'matkhau-moi' } });
+    expect(h.state.calls.rpc).toEqual([
+      ['audit_account_event', { p_user: id, p_event: 'password_reset' }],
+      ['audit_account_event', { p_user: id, p_event: 'confirm_email' }],
+    ]);
+    h.state.users = [];
+    await expect(call({ body: { action: 'confirm-email', id } })).rejects.toMatchObject({
+      code: 'user_not_found',
+    });
   });
 
   it('không phải admin hoặc id sai thì từ chối, không gọi Auth', async () => {

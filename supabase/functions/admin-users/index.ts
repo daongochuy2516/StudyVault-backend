@@ -143,6 +143,20 @@ function auditedServiceClient(actor: string | null) {
 
 type Svc = ReturnType<typeof serviceClient>;
 
+/** Ghi nhật ký cho thao tác trong schema auth, nơi trigger 017 không thấy (032, D-71). Người làm lấy
+ *  từ header x-sv-actor của `svc`. Lỗi ở đây không làm hỏng thao tác đã xong. */
+async function auditAccount(svc: Svc, uid: string, event: 'confirm_email' | 'password_reset') {
+  const { error } = await svc.rpc('audit_account_event', { p_user: uid, p_event: event });
+  if (error) console.warn('[admin-users] audit_account_event', error.message);
+}
+
+/** Tài khoản đã xác nhận email chưa (đọc trước khi sửa, để nhật ký chỉ ghi khi thật sự đổi). */
+async function isEmailConfirmed(svc: Svc, uid: string): Promise<boolean> {
+  const { data, error } = await svc.auth.admin.getUserById(uid);
+  if (error) dbError(error);
+  return Boolean(data.user?.email_confirmed_at);
+}
+
 /** Liên kết đặt mật khẩu (loại recovery): gửi email qua GoTrue hoặc trả về để copy. Cả hai đều
  *  về /auth/confirm của app (mẫu thư recovery dựng link từ `{{ .TokenHash }}`); app thấy
  *  `sv_welcome` thì đưa sang /welcome. `redirectTo` (/welcome) chỉ còn là `{{ .RedirectTo }}`.
@@ -288,8 +302,11 @@ serve('admin-users', async (req) => {
     }
 
     case 'reset-password': {
-      const { error } = await svc.auth.admin.updateUserById(id(body.id), {
-        password: password(body.password),
+      const uid = id(body.id);
+      const next = password(body.password);
+      const confirmed = await isEmailConfirmed(svc, uid);
+      const { error } = await svc.auth.admin.updateUserById(uid, {
+        password: next,
         // Đổi mật khẩu làm GoTrue xoá token xác nhận đang chờ: không xác nhận luôn thì người đăng ký
         // chưa bấm link trong thư có mật khẩu mới vẫn bị chặn (email_not_confirmed) (D-70).
         email_confirm: true,
@@ -297,13 +314,19 @@ serve('admin-users', async (req) => {
         user_metadata: { sv_welcome: null },
       });
       if (error) dbError(error);
+      await auditAccount(svc, uid, 'password_reset');
+      if (!confirmed) await auditAccount(svc, uid, 'confirm_email');
       return json(req, { ok: true });
     }
 
     // Người tự đăng ký chưa bấm link trong thư: admin bảo đảm email đúng chủ, mật khẩu giữ nguyên.
     case 'confirm-email': {
-      const { error } = await svc.auth.admin.updateUserById(id(body.id), { email_confirm: true });
+      const uid = id(body.id);
+      // Đã xác nhận rồi (hai admin cùng bấm, người dùng vừa bấm link): giữ giờ xác nhận cũ, không ghi.
+      if (await isEmailConfirmed(svc, uid)) return json(req, { ok: true });
+      const { error } = await svc.auth.admin.updateUserById(uid, { email_confirm: true });
       if (error) dbError(error);
+      await auditAccount(svc, uid, 'confirm_email');
       return json(req, { ok: true });
     }
 
