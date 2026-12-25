@@ -343,7 +343,8 @@ select tests.login('member');
 select is(tests.readable(tests.qs_paths()), array['chung.png', 'de-s1.png', 'pa-s1.png'],
   'Phiên chưa nộp (công tắc bật) chưa mở ảnh lời giải');
 select is(tests.exam_readable((tests.get('ms') ->> 'session_id')::uuid, null, tests.qs_paths()),
-  '{}'::text[], 'readable_exam_assets: phiên chưa nộp → rỗng');
+  array['de-s1.png', 'pa-s1.png'],
+  'readable_exam_assets: phiên chưa nộp mở ảnh đề / phương án của câu trong phiên (035), chưa mở lời giải');
 reset role;
 update public.quizzes set settings = settings || '{"showExplanationInExam":false}'
   where item_id = tests.id('qs');
@@ -356,7 +357,7 @@ select is(tests.e(tests.q(format('select public.submit_exam(%L)', jsonb_build_ob
 select is(tests.readable(tests.qs_paths()), array['chung.png', 'de-s1.png', 'pa-s1.png'],
   'Đã nộp nhưng công tắc tắt: không mở ảnh lời giải');
 select is(tests.exam_readable((tests.get('ms') ->> 'session_id')::uuid, null, tests.qs_paths()),
-  '{}'::text[], 'readable_exam_assets: công tắc tắt → rỗng');
+  array['de-s1.png', 'pa-s1.png'], 'readable_exam_assets: công tắc tắt → không có ảnh lời giải');
 reset role;
 
 update public.quizzes set settings = settings || '{"showExplanationInExam":true}'
@@ -370,8 +371,8 @@ select is((select array_agg(a.name order by a.name) from public.assets a where a
   array['de-s1.png', 'giai-s1.png', 'giai-s2.png', 'pa-s1.png'],
   'select assets theo cùng luật');
 select is(tests.exam_readable((tests.get('ms') ->> 'session_id')::uuid, null, tests.qs_paths()),
-  array['chung.png', 'giai-s1.png', 'giai-s2.png'],
-  'readable_exam_assets (tài khoản, không bí mật): chỉ ảnh lời giải của câu được lộ');
+  array['chung.png', 'de-s1.png', 'giai-s1.png', 'giai-s2.png', 'pa-s1.png'],
+  'readable_exam_assets (tài khoản, không bí mật): ảnh đề + ảnh lời giải của câu được lộ');
 select is((select array_agg(e ->> 'name' order by e ->> 'name')
            from jsonb_array_elements(public.get_lesson(tests.id('la')) -> 'assets') as e),
   array['de-s1.png', 'giai-s1.png'], 'get_lesson theo cùng luật (ảnh đã mở cho người này)');
