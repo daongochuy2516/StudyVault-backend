@@ -111,6 +111,10 @@ SMTP_USER=resend
 SMTP_PASS=                 # API key của Resend
 SMTP_ADMIN_EMAIL=          # địa chỉ gửi
 SMTP_SENDER_NAME=StudyVault
+# true = GoTrue gửi thư qua HTTP API của Resend (cổng 443) thay cho SMTP (D-72, mục 3.1). Vẫn cần các
+# SMTP_* ở trên: function dùng lại khoá và địa chỉ gửi, và để quay lui bằng cách đặt false
+STUDYVAULT_MAIL_HOOK=false
+STUDYVAULT_MAIL_HOOK_SECRET=   # v1,whsec_<openssl rand -base64 32>
 
 # Dùng trong docker-compose.studyvault.yml
 SMTP_CONFIGURED=true       # Edge Function được gửi thư; chưa có SMTP thì false
@@ -328,6 +332,41 @@ Bản self-host không có trang cài đặt Auth trong Studio. Mọi cài đặ
 
 SMTP: prod dùng Resend (`SMTP_*` ở mục 1.3). Mẫu thư và tiêu đề nằm trong lớp phủ, tải từ frontend, nên frontend phải chạy trước. Bật / tắt cả nhóm tính năng email: [deployment-and-ops §3.4](https://github.com/daongochuy2516/StudyVault/blob/main/docs/project/plan/deployment-and-ops.md).
 
+### 3.1 Gửi thư qua HTTP API của Resend (D-72)
+
+VPS không mở được cổng SMTP ra ngoài thì cho GoTrue giao thư cho Edge Function `send-email` (Send Email Hook). Áp dụng cho mọi thư của GoTrue; mã OTP của `restore` luôn đi đường HTTP. Kiểm trước, phải ra `401` (tới được Resend, chưa có khoá):
+
+```bash
+curl -s -m 10 -o /dev/null -w '%{http_code}\n' -X POST https://api.resend.com/emails -d '{}'
+```
+
+Bật, trên VPS:
+
+```bash
+cd ~/workspace/studyvault/supabase-project
+cp -p .env .env.bak-$(date +%Y%m%d)-mailhook
+cp -p docker-compose.studyvault.yml docker-compose.studyvault.yml.bak-$(date +%Y%m%d)-mailhook
+# sinh secret thẳng vào .env, không in ra màn hình
+grep -q '^STUDYVAULT_MAIL_HOOK_SECRET=v1' .env || {
+  sed -i '/^STUDYVAULT_MAIL_HOOK/d' .env
+  printf 'STUDYVAULT_MAIL_HOOK=false\nSTUDYVAULT_MAIL_HOOK_SECRET=v1,whsec_%s\n' "$(openssl rand -base64 32)" >> .env
+}
+```
+
+Trên máy dev chạy `npm run functions:deploy` (chép function và lớp phủ, tạo lại container functions với secret). Rồi trên VPS:
+
+```bash
+sed -i 's/^STUDYVAULT_MAIL_HOOK=.*/STUDYVAULT_MAIL_HOOK=true/' .env
+sh run.sh recreate auth
+docker logs supabase-edge-functions 2>&1 | grep -F '[send-email]' | tail   # sau khi gửi thử: "recovery sent 480ms"
+```
+
+- **Quay lui:** `STUDYVAULT_MAIL_HOOK=false` rồi `sh run.sh recreate auth`. GoTrue gửi SMTP lại như cũ.
+- **Mẫu thư:** bản gốc 4 mẫu nằm ở frontend (`public/email-templates`). Function mang bản sao trong `functions/send-email/templates.ts`; sửa mẫu xong chạy `npm run gen:email-templates` rồi `npm run functions:deploy` (CI báo lỗi nếu bản sao cũ). Đổi tiêu đề thì sửa cả lớp phủ và `functions/send-email/index.ts`.
+- **Thư báo "vừa đổi mật khẩu"… của GoTrue** (`GOTRUE_MAILER_NOTIFICATIONS_*`) đang tắt và function chưa có mẫu: bật lên thì phải thêm mẫu trước.
+- **Lỗi:** log ghi loại thư, kết quả và mã lỗi của Resend, không có địa chỉ người nhận. `failed` là Resend từ chối (khoá, tên miền gửi), `timeout` là quá 3,5 giây, `retry` là lỗi tạm thời.
+- **Xoay secret:** đặt `<mới>|<cũ>`, tạo lại `functions` rồi `auth`, sau đó bỏ khoá cũ và tạo lại cả hai.
+
 ## 4. Edge Functions, file R2 và admin đầu tiên
 
 ### 4.1 Edge Functions
@@ -336,6 +375,7 @@ SMTP: prod dùng Resend (`SMTP_*` ở mục 1.3). Mẫu thư và tiêu đề n�
 | --- | --- |
 | `admin-users` | Admin tạo / sửa / khoá / đặt lại mật khẩu / xoá tài khoản (kiểm `is_admin()` bằng JWT người gọi rồi mới dùng `service_role`). Thêm cho P6-06 (D-48): `capabilities` (`{ smtp }`), `invite` (tạo tài khoản không mật khẩu + liên kết `/welcome`, gửi thư khi `SMTP_CONFIGURED=true` hoặc trả liên kết cho admin), `send-link` (chỉ tài khoản còn chờ kích hoạt, `409 not_pending` với tài khoản đang dùng hay admin). Env: `SMTP_CONFIGURED`, `STUDYVAULT_SITE_URL` |
 | `restore` | Khôi phục từ bản sao lưu R2 (D-67): kiểm admin tin cậy (`STUDYVAULT_RESTORE_ADMINS` trong `.env`), gửi mã OTP qua email, xếp yêu cầu cho `restore-r2.sh`. Env: `STUDYVAULT_RESTORE_ADMINS`; thư dùng lại `SMTP_HOST` / `SMTP_PASS` / `SMTP_ADMIN_EMAIL` (chỉ hỗ trợ Resend) |
+| `send-email` | Gửi mọi thư của GoTrue qua HTTP API của Resend khi `STUDYVAULT_MAIL_HOOK=true` (D-72, mục 3.1). Chỉ nhận request có chữ ký của hook. Env: `STUDYVAULT_MAIL_HOOK_SECRET`, `SITE_URL`, `SMTP_HOST` / `SMTP_PASS` / `SMTP_ADMIN_EMAIL` / `SMTP_SENDER_NAME` (chỉ hỗ trợ Resend) |
 | `files` | Ký URL R2: `sign-download`, `sign-upload`, `delete`; chép trên R2 khi nhân bản: `copy` (D-44). Quyền do hàm Postgres trong `004_files.sql` quyết, gọi bằng JWT người gọi |
 
 Mã nằm ở [`functions/`](functions/) (`_shared/` dùng chung). Triển khai từ máy dev:

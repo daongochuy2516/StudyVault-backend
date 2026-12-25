@@ -87,10 +87,21 @@ services:
       GOTRUE_MAILER_SUBJECTS_RECOVERY: 'StudyVault: đặt mật khẩu'
       GOTRUE_MAILER_SUBJECTS_MAGIC_LINK: 'Đăng nhập StudyVault'
       GOTRUE_RATE_LIMIT_EMAIL_SENT: ${STUDYVAULT_RATE_LIMIT_EMAIL_SENT:-30}
+      # Gửi thư qua HTTP API của Resend thay cho SMTP (D-72): true = GoTrue giao mọi thư cho Edge
+      # Function send-email và không dùng SMTP_* cũng như mẫu ở trên. Quay lui: đặt false rồi
+      # sh run.sh recreate auth. GoTrue chỉ nhận hook http:// tới localhost hoặc host.docker.internal,
+      # nên container functions mang bí danh đó (khối networks bên dưới).
+      GOTRUE_HOOK_SEND_EMAIL_ENABLED: ${STUDYVAULT_MAIL_HOOK:-false}
+      GOTRUE_HOOK_SEND_EMAIL_URI: http://host.docker.internal:9000/send-email
+      GOTRUE_HOOK_SEND_EMAIL_SECRETS: ${STUDYVAULT_MAIL_HOOK_SECRET:-}
 
   # Edge Function `files` (D-28): file nằm trên Cloudflare R2 (bucket được cấp), mọi key dưới
   # tiền tố studyvault/. Giá trị STUDYVAULT_R2_* ở .env (bí mật). Thiếu biến thì `files` trả 503.
   functions:
+    networks:
+      default:
+        aliases:
+          - host.docker.internal
     environment:
       R2_ENDPOINT: ${STUDYVAULT_R2_ENDPOINT:-}
       R2_BUCKET: ${STUDYVAULT_R2_BUCKET:-}
@@ -103,7 +114,11 @@ services:
       # Khôi phục từ R2 (D-67): email các admin được phép, cách nhau bằng dấu phẩy. Chỉ sửa được
       # trong .env trên máy chủ; trống = tắt hẳn. restore-r2.sh tự đọc lại biến này lần nữa.
       STUDYVAULT_RESTORE_ADMINS: ${STUDYVAULT_RESTORE_ADMINS:-}
-      # Gửi mã OTP qua HTTP API của Resend, dùng lại khoá SMTP (SMTP_PASS của Resend là API key).
+      # Gửi thư qua HTTP API của Resend (mã OTP của restore, mọi thư của send-email), dùng lại khoá
+      # SMTP (SMTP_PASS của Resend là API key).
       MAIL_HOST: ${SMTP_HOST:-}
       MAIL_API_KEY: ${SMTP_PASS:-}
       MAIL_FROM: ${SMTP_ADMIN_EMAIL:-}
+      MAIL_FROM_NAME: ${SMTP_SENDER_NAME:-StudyVault}
+      MAIL_SITE_URL: ${SITE_URL}
+      MAIL_HOOK_SECRET: ${STUDYVAULT_MAIL_HOOK_SECRET:-}

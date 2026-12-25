@@ -27,12 +27,14 @@ jobs:
       - run: npm run format:check
       # Edge Function admin-users (Deno giả) và Worker sandbox.
       - run: npm test
-      # Bộ mẫu chấm trong 013_srs.test.sql phải trùng bản sao ở repo frontend.
+      # Bộ mẫu chấm trong 013_srs.test.sql và mẫu thư của send-email phải trùng bản ở repo frontend.
       - uses: actions/checkout@v7
         with:
           repository: daongochuy2516/StudyVault-frontend
           path: frontend
-          sparse-checkout: src/test/fixtures
+          sparse-checkout: |
+            src/test/fixtures
+            public/email-templates
       - run: npm run check:parity -- frontend
 
   db:
