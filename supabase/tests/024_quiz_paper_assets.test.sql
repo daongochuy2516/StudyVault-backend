@@ -276,23 +276,25 @@ select is((select f.storage_path || ' ' || f.allow_download || ' ' || f.page_cou
            from public.item_files f where f.item_id = tests.id('qp')),
   tests.p('qp', 'de.pdf') || ' true 2', 'Đổi allow_download giữ nguyên đề và số trang');
 
-select tests.login('member');
+select tests.login('owner');
 select is(tests.q(format('select public.get_quiz_content(%L, ''questions'')', tests.id('qs'))) -> 'paper',
   jsonb_build_object('storage_path', tests.p('qs', 'de.pdf'), 'original_name', 'Đề.pdf',
                      'size_bytes', 2048, 'page_count', 4, 'allow_download', false),
-  'get_quiz_content (người học, questions) trả paper');
-select is(tests.readable(array[tests.p('qs', 'de.pdf')]), array['de.pdf'],
-  'Người học đọc được đề PDF');
+  'get_quiz_content (người sửa được, questions) trả paper');
+select tests.login('member');
+select is(tests.readable(array[tests.p('qs', 'de.pdf')]), '{}'::text[],
+  'Người học chưa mở phiên thi: không đọc được đề PDF của quiz kín (036)');
+select is(tests.readable(array[tests.p('qq', 'de.pdf')]), array['de.pdf'],
+  'Người học đọc được đề PDF của quiz cho luyện tập');
 select is(tests.e(tests.q(format('select public.remove_quiz_paper(%L)', tests.id('qs')))),
   'forbidden', 'remove_quiz_paper: người học → forbidden');
 reset role;
 
 select tests.login('visitor');
-select is(tests.readable(array[tests.p('qs', 'de.pdf')]), array['de.pdf'],
-  'Khách chưa đăng nhập đọc được đề PDF (xem được quiz)');
+select is(tests.readable(array[tests.p('qs', 'de.pdf'), tests.p('qq', 'de.pdf')]), array['de.pdf'],
+  'Khách chưa đăng nhập: chỉ đề PDF của quiz cho luyện tập (036)');
 select is((select array_agg(a.name order by a.name) from public.assets a where a.item_id = tests.id('qs')),
-  array['de-s1.png', 'pa-s1.png'],
-  'select assets: khách chưa đăng nhập không thấy dòng ảnh lời giải của quiz kín');
+  null::text[], 'select assets: khách không thấy dòng ảnh nào của quiz kín (036)');
 reset role;
 update public.quizzes set settings = settings || '{"modes":["practice","exam"]}' where item_id = tests.id('qs');
 select tests.login('visitor');
@@ -301,17 +303,16 @@ select is(jsonb_array_length(public.search_content('zyxtamgiac', null, array['qu
 reset role;
 update public.quizzes set settings = settings || '{"modes":["exam"]}' where item_id = tests.id('qs');
 
--- Quiz kín, người học: ảnh đề / phương án đọc được, ảnh chỉ ở lời giải thì không ---------------------
+-- Quiz kín, người học chưa mở phiên thi: không ảnh nào của quiz (036) ---------------------------------
 
 select tests.login('member');
 select is(tests.readable(tests.qs_paths()),
-  array['chung.png', 'de-s1.png', 'pa-s1.png'],
-  'Quiz kín: người học đọc ảnh đề / phương án (+ ảnh dùng chung), không đọc ảnh lời giải / file chưa đăng ký');
+  array['chung.png'], 'Quiz kín: chưa mở phiên thì chỉ đọc được ảnh dùng chung của không gian');
 select is((select array_agg(a.name order by a.name) from public.assets a where a.item_id = tests.id('qs')),
-  array['de-s1.png', 'pa-s1.png'], 'select assets: người học không thấy dòng ảnh lời giải của quiz kín');
+  null::text[], 'select assets: chưa mở phiên thì không thấy dòng ảnh nào của quiz kín');
 select is((select array_agg(e ->> 'name' order by e ->> 'name')
            from jsonb_array_elements(public.get_lesson(tests.id('la')) -> 'assets') as e),
-  array['de-s1.png'], 'get_lesson không trả ảnh lời giải của quiz kín mà bài học gọi tới');
+  null::text[], 'get_lesson không trả ảnh của quiz kín mà bài học gọi tới');
 select is((select array_agg(e ->> 'name' order by e ->> 'name')
            from jsonb_array_elements(public.get_quiz_content(tests.id('qb'), 'questions') -> 'assets') as e),
   null::text[], 'get_quiz_content của quiz khác không liệt kê ảnh lời giải của quiz kín');
@@ -341,7 +342,7 @@ update public.quizzes set settings = settings || '{"showExplanationInExam":true}
   where item_id = tests.id('qs');
 select tests.login('member');
 select is(tests.readable(tests.qs_paths()), array['chung.png', 'de-s1.png', 'pa-s1.png'],
-  'Phiên chưa nộp (công tắc bật) chưa mở ảnh lời giải');
+  'Phiên chưa nộp (công tắc bật): mở ảnh đề / phương án của câu trong phiên, chưa mở ảnh lời giải');
 select is(tests.exam_readable((tests.get('ms') ->> 'session_id')::uuid, null, tests.qs_paths()),
   array['de-s1.png', 'pa-s1.png'],
   'readable_exam_assets: phiên chưa nộp mở ảnh đề / phương án của câu trong phiên (035), chưa mở lời giải');
@@ -379,8 +380,8 @@ select is((select array_agg(e ->> 'name' order by e ->> 'name')
 reset role;
 
 select tests.login('m2');
-select is(tests.readable(tests.qs_paths()), array['chung.png', 'de-s1.png', 'pa-s1.png'],
-  'Tài khoản khác (chưa nộp phiên nào) không đọc được ảnh lời giải');
+select is(tests.readable(tests.qs_paths()), array['chung.png'],
+  'Tài khoản khác (chưa có phiên nào) không đọc được ảnh của quiz kín');
 select is(tests.exam_readable((tests.get('ms') ->> 'session_id')::uuid, null, tests.qs_paths()),
   '{}'::text[], 'readable_exam_assets với phiên của người khác → rỗng');
 reset role;
@@ -408,7 +409,7 @@ select is(tests.exam_readable((tests.get('gs') ->> 'session_id')::uuid, 'khong-h
 select is(tests.exam_readable((tests.get('gs') ->> 'session_id')::uuid, tests.secret('g1'),
                               array[tests.p('qs', 'giai-s2.png')]),
   array['giai-s2.png'], 'Chỉ trả đường dẫn có trong p_paths');
-select is(tests.readable(tests.qs_paths()), array['chung.png', 'de-s1.png', 'pa-s1.png'],
+select is(tests.readable(tests.qs_paths()), array['chung.png'],
   'Phiên ẩn danh không mở ảnh qua can_read_content_object (chỉ tài khoản thật)');
 reset role;
 

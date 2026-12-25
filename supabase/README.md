@@ -306,6 +306,7 @@ Lệnh chạy bằng role `postgres` (giống SQL Editor của bản cloud và C
 | [`033_audit_account_create.sql`](migrations/033_audit_account_create.sql) | Nhật ký khi admin tạo tài khoản / mời qua email (D-71): `audit_account_event` nhận thêm `create`, `invite` (ghi tên, vai trò, cách tạo; không có email) | 6 |
 | [`034_exam_only_no_bank.sql`](migrations/034_exam_only_no_bank.sql) | Quiz chỉ thi không có kho đáp án (D-73): `my_revealed_answers` luôn rỗng, `search_content` bỏ câu của quiz chỉ thi. Xem lại bài đã nộp giữ nguyên | 6 |
 | [`035_exam_paper_on_start.sql`](migrations/035_exam_paper_on_start.sql) | Giấu đề quiz chỉ thi, bước 1/2 (D-74), chỉ thêm đường mới: `get_quiz_content` chế độ `setup`, `start_exam` với `paper: true` trả đề của phiên, `get_exam_paper`, `readable_exam_assets` mở ảnh đề + PDF theo phiên | 6 |
+| [`036_exam_paper_lock.sql`](migrations/036_exam_paper_lock.sql) | Giấu đề quiz chỉ thi, bước 2/2 (D-74): đóng đường cũ với người không sửa được (`get_quiz_content` `questions`, `get_quiz`, đọc thẳng `questions` / `quiz_sections` / `item_files`, ảnh đề và đề PDF khi chưa có phiên thi). **Chỉ chạy khi frontend dùng `setup` đã lên prod** | 6 |
 
 Kiểm tra đã chạy tới đâu: `npm run db -- status`, hoặc `select * from public.app_migrations order by id;`.
 
