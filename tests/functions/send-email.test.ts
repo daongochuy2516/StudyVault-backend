@@ -148,6 +148,37 @@ describe('chữ ký', () => {
   });
 });
 
+describe('đọc body', () => {
+  it('stream không có content-length, quá giới hạn → 413 và dừng đọc sớm', async () => {
+    let pulled = 0;
+    const body = new ReadableStream({
+      pull(c) {
+        pulled++;
+        if (pulled > 100) c.close();
+        else c.enqueue(new Uint8Array(64 * 1024));
+      },
+    });
+    const init = { method: 'POST', body, duplex: 'half' } as RequestInit;
+    expect((await handler(new Request('http://fn/send-email', init))).status).toBe(413);
+    expect(pulled).toBeLessThan(10);
+  });
+
+  it('ký tự nhiều byte bị cắt giữa hai mảnh vẫn đúng chữ ký', async () => {
+    const text = JSON.stringify(
+      payload('signup', {}, { user_metadata: { display_name: 'Đỗ Ngọc' } }),
+    );
+    const body = new ReadableStream({
+      start(c) {
+        for (const byte of new TextEncoder().encode(text)) c.enqueue(new Uint8Array([byte]));
+        c.close();
+      },
+    });
+    const init = { method: 'POST', body, headers: sign(text), duplex: 'half' } as RequestInit;
+    expect((await handler(new Request('http://fn/send-email', init))).status).toBe(200);
+    expect(sent[0].body.html).toContain('Đỗ Ngọc');
+  });
+});
+
 describe('từng loại thư', () => {
   it.each([
     ['signup', 'Xác nhận email StudyVault', '/s/toan?a=1&b=2'],

@@ -14,8 +14,9 @@ import { TEMPLATES } from './templates.ts';
 
 const MAX_BODY = 256 * 1024;
 const SEND_TIMEOUT_MS = 3_500;
-// Lỗi muộn hơn mức này thì không xin thử lại: tối đa 3 lần gọi phải vừa trong 5 giây của GoTrue, nếu
-// không thư có thể đi sau khi GoTrue đã bỏ token (người nhận bấm vào link chết).
+// Lỗi muộn hơn mức này thì không xin gọi lại (503): tối đa 3 lần gọi phải vừa trong 5 giây của GoTrue,
+// nếu không thư có thể đi sau khi GoTrue đã bỏ token (người nhận bấm vào link chết). Không che được
+// trường hợp GoTrue tự gọi lại sau 2 giây vì container functions đang khởi động lại.
 const RETRY_WITHIN_MS = 700;
 
 // Tiêu đề phải khớp GOTRUE_MAILER_SUBJECTS_* trong lớp phủ (đường SMTP); có test so hai bên.
@@ -81,11 +82,30 @@ function reply(status: number, error?: string, headers: Record<string, string> =
   });
 }
 
+/** Đọc body, dừng ngay khi quá MAX_BODY: ai cũng gọi được, và content-length có thể không có. */
+async function readBody(req: Request): Promise<string | null> {
+  const reader = req.body?.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  let size = 0;
+  while (reader) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_BODY) {
+      await reader.cancel();
+      return null;
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  return text + decoder.decode();
+}
+
 async function handle(req: Request): Promise<Response> {
   if (req.method !== 'POST') return reply(405, 'method_not_allowed');
   if (Number(req.headers.get('content-length')) > MAX_BODY) return reply(413, 'too_large');
-  const body = await req.text();
-  if (body.length > MAX_BODY) return reply(413, 'too_large');
+  const body = await readBody(req);
+  if (body === null) return reply(413, 'too_large');
   if (!(await verifySignature(req.headers, body, Deno.env.get('MAIL_HOOK_SECRET') ?? '')))
     return reply(401, 'invalid_signature');
 

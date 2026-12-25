@@ -114,7 +114,8 @@ SMTP_SENDER_NAME=StudyVault
 # true = GoTrue gửi thư qua HTTP API của Resend (cổng 443) thay cho SMTP (D-72, mục 3.1). Vẫn cần các
 # SMTP_* ở trên: function dùng lại khoá và địa chỉ gửi, và để quay lui bằng cách đặt false
 STUDYVAULT_MAIL_HOOK=false
-STUDYVAULT_MAIL_HOOK_SECRET=   # v1,whsec_<openssl rand -base64 32>
+# Để trống khi chưa bật; mục 3.1 sinh giá trị. Đừng ghi chú thích cùng dòng: GoTrue đọc nhầm thành secret
+STUDYVAULT_MAIL_HOOK_SECRET=
 
 # Dùng trong docker-compose.studyvault.yml
 SMTP_CONFIGURED=true       # Edge Function được gửi thư; chưa có SMTP thì false
@@ -361,7 +362,8 @@ sh run.sh recreate auth
 docker logs supabase-edge-functions 2>&1 | grep -F '[send-email]' | tail   # sau khi gửi thử: "recovery sent 480ms"
 ```
 
-- **Quay lui:** `STUDYVAULT_MAIL_HOOK=false` rồi `sh run.sh recreate auth`. GoTrue gửi SMTP lại như cũ.
+- **Quay lui:** `STUDYVAULT_MAIL_HOOK=false` rồi `sh run.sh recreate auth`. GoTrue gửi SMTP lại như cũ. Secret phải đúng dạng hoặc để trống: GoTrue kiểm cả khi hook tắt, sai dạng thì auth không khởi động.
+- **Deploy function lúc vắng người:** thư yêu cầu đúng lúc container functions khởi động lại có thể tới kèm link chết, người dùng phải yêu cầu lại.
 - **Mẫu thư:** bản gốc 4 mẫu nằm ở frontend (`public/email-templates`). Function mang bản sao trong `functions/send-email/templates.ts`; sửa mẫu xong chạy `npm run gen:email-templates` rồi `npm run functions:deploy` (CI báo lỗi nếu bản sao cũ). Đổi tiêu đề thì sửa cả lớp phủ và `functions/send-email/index.ts`.
 - **Thư báo "vừa đổi mật khẩu"… của GoTrue** (`GOTRUE_MAILER_NOTIFICATIONS_*`) đang tắt và function chưa có mẫu: bật lên thì phải thêm mẫu trước.
 - **Lỗi:** log ghi loại thư, kết quả và mã lỗi của Resend, không có địa chỉ người nhận. `failed` là Resend từ chối (khoá, tên miền gửi), `timeout` là quá 3,5 giây, `retry` là lỗi tạm thời.
