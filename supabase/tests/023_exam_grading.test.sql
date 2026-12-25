@@ -380,11 +380,8 @@ reset role;
 select tests.login('member');
 select throws_ok('select x.answer from public.quiz_sections s join public.questions x on x.section_id = s.id',
   '42501', null, 'Thành viên không đọc answer qua join');
-select is(tests.q(format('select public.get_quiz(%L)', tests.id('qe'))) #> '{questions,0,answer}',
-  'null'::jsonb, 'get_quiz quiz kín, người học: answer null');
-select ok(not jsonb_path_exists(tests.q(format('select public.get_quiz(%L)', tests.id('qe'))),
-                                '$.questions[*] ? (@.answer != null || @.explanation_md != null)'),
-  'get_quiz quiz kín, người học: không câu nào có đáp án / giải thích');
+select is(tests.e(tests.q(format('select public.get_quiz(%L)', tests.id('qe')))),
+  'forbidden:exam_server_only', 'get_quiz quiz kín, người học: bị từ chối (036)');
 -- 026 (bước 2): quiz cho luyện tập cũng không còn đáp án qua get_quiz / export_quiz.
 select is(tests.q(format('select public.get_quiz(%L)', tests.id('qb'))) #> '{questions,0,answer}',
   'null'::jsonb, 'get_quiz quiz cho luyện tập, người học: answer null (026)');
@@ -432,7 +429,8 @@ reset role;
 
 -- get_quiz_content ---------------------------------------------------------------------------
 
-select tests.login('visitor');
+-- 036: người học không xin được `questions` của quiz kín; người sửa được vẫn xin được, để kiểm hình dạng.
+select tests.login('owner');
 select tests.put('vq', tests.q(format('select public.get_quiz_content(%L, ''questions'')', tests.id('qe'))));
 select is(tests.get('vq') -> 'answers_included', 'false'::jsonb, 'questions: answers_included = false');
 select ok(not jsonb_path_exists(tests.get('vq'),
@@ -450,9 +448,12 @@ select is(tests.get('vq') -> 'exam_accounts_only', 'true'::jsonb,
 select ok(not (tests.get('vq') -> 'settings') ? 'examAccountsOnly',
   'settings chỉ chứa khoá đã lưu: không chèn examAccountsOnly suy ra');
 select is(tests.get('vq') #> '{questions,0,flags}', '[]'::jsonb, 'questions: flags rỗng');
-select is(tests.q(format('select public.get_quiz_content(%L, ''questions'')', tests.id('qg')))
+select tests.login('visitor');
+select is(tests.e(tests.q(format('select public.get_quiz_content(%L, ''questions'')', tests.id('qe')))),
+  'forbidden:exam_server_only', 'questions trên quiz kín, khách: bị từ chối (036)');
+select is(tests.q(format('select public.get_quiz_content(%L, ''setup'')', tests.id('qg')))
             -> 'exam_accounts_only', 'false'::jsonb, 'examAccountsOnly false ghi rõ: mở cho khách');
-select is(tests.q(format('select public.get_quiz_content(%L, ''questions'')', tests.id('qg')))
+select is(tests.q(format('select public.get_quiz_content(%L, ''setup'')', tests.id('qg')))
             #> '{settings,examAccountsOnly}', 'false'::jsonb, 'Khoá đã lưu vẫn có trong settings');
 select is(tests.q(format('select public.get_quiz_content(%L, ''questions'')', tests.id('qb')))
             -> 'exam_accounts_only', 'false'::jsonb, 'Quiz cho luyện tập: mặc định mở cho khách');
