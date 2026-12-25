@@ -228,10 +228,13 @@ select ok(exists (select 1 from pg_policies where schemaname = 'public' and tabl
 
 -- Tìm kiếm trước khi gắn đề: câu của qs tìm được -----------------------------------------------
 
+-- 034: câu của quiz chỉ thi không lên tìm kiếm, nên tạm cho qs luyện tập để chỉ đo luật đề PDF.
+update public.quizzes set settings = settings || '{"modes":["practice","exam"]}' where item_id = tests.id('qs');
 select tests.login('visitor');
 select is(jsonb_array_length(public.search_content('zyxtamgiac', null, array['question']) -> 'hits'), 1,
   'search_content: câu của quiz chưa có đề PDF tìm được');
 reset role;
+update public.quizzes set settings = settings || '{"modes":["exam"]}' where item_id = tests.id('qs');
 
 -- Đề PDF: set_item_file / remove_quiz_paper ------------------------------------------------------
 
@@ -290,9 +293,13 @@ select is(tests.readable(array[tests.p('qs', 'de.pdf')]), array['de.pdf'],
 select is((select array_agg(a.name order by a.name) from public.assets a where a.item_id = tests.id('qs')),
   array['de-s1.png', 'pa-s1.png'],
   'select assets: khách chưa đăng nhập không thấy dòng ảnh lời giải của quiz kín');
+reset role;
+update public.quizzes set settings = settings || '{"modes":["practice","exam"]}' where item_id = tests.id('qs');
+select tests.login('visitor');
 select is(jsonb_array_length(public.search_content('zyxtamgiac', null, array['question']) -> 'hits'), 0,
   'search_content bỏ câu của quiz có đề PDF');
 reset role;
+update public.quizzes set settings = settings || '{"modes":["exam"]}' where item_id = tests.id('qs');
 
 -- Quiz kín, người học: ảnh đề / phương án đọc được, ảnh chỉ ở lời giải thì không ---------------------
 
@@ -515,6 +522,7 @@ reset role;
 select ok(exists (select 1 from public.item_files f where f.item_id = tests.id('qp')),
   'Quiz trong thùng rác giữ đề');
 
+update public.quizzes set settings = settings || '{"modes":["practice","exam"]}' where item_id = tests.id('qs');
 select tests.login('visitor');
 select is(jsonb_array_length(public.search_content('zyxtamgiac', null, array['question']) -> 'hits'), 1,
   'Gỡ đề → câu tìm được lại');

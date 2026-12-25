@@ -304,6 +304,7 @@ Lệnh chạy bằng role `postgres` (giống SQL Editor của bản cloud và C
 | [`031_prune_job_log.sql`](migrations/031_prune_job_log.sql) | Xoá nhật ký chạy nền cũ hơn 7 ngày (D-69): hàm nội bộ `prune_job_log()` + job `studyvault-prune-job-log` 04:30 UTC hằng ngày, dọn `cron.job_run_details`, giữ lần chạy gần nhất của mỗi job. Không đụng bài làm | 6 |
 | [`032_audit_account_events.sql`](migrations/032_audit_account_events.sql) | Nhật ký khi admin xác nhận email hộ / đặt lại mật khẩu (D-71): hàm `audit_account_event(p_user, p_event)`, chỉ `service_role` gọi (Edge Function `admin-users`), ghi tên admin đang thao tác, không bao giờ có mật khẩu | 6 |
 | [`033_audit_account_create.sql`](migrations/033_audit_account_create.sql) | Nhật ký khi admin tạo tài khoản / mời qua email (D-71): `audit_account_event` nhận thêm `create`, `invite` (ghi tên, vai trò, cách tạo; không có email) | 6 |
+| [`034_exam_only_no_bank.sql`](migrations/034_exam_only_no_bank.sql) | Quiz chỉ thi không có kho đáp án (D-73): `my_revealed_answers` luôn rỗng, `search_content` bỏ câu của quiz chỉ thi. Xem lại bài đã nộp giữ nguyên | 6 |
 
 Kiểm tra đã chạy tới đâu: `npm run db -- status`, hoặc `select * from public.app_migrations order by id;`.
 

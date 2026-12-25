@@ -720,6 +720,14 @@ reset role;
 update public.quizzes set settings = settings || '{"showExplanationInExam":true}'
   where item_id = tests.id('qe');
 select tests.login('m2');
+select is(tests.q(format('select public.my_revealed_answers(%L)', tests.id('qe'))),
+  '{"reveal": false, "answers": [], "assets": []}'::jsonb,
+  'Quiz chỉ thi: không có kho đáp án kể cả khi công tắc bật (034)');
+reset role;
+-- Kho chỉ có ở quiz cho luyện tập (034): tạm mở cả hai chế độ.
+update public.quizzes set settings = settings || '{"modes":["practice","exam"]}'
+  where item_id = tests.id('qe');
+select tests.login('m2');
 select tests.put('m2b', tests.q(format('select public.my_revealed_answers(%L)', tests.id('qe'))));
 select is(tests.get('m2b') -> 'reveal', 'true'::jsonb, 'my_revealed_answers bật: reveal true');
 select is((select jsonb_agg(e -> 'q') from jsonb_array_elements(tests.get('m2b') -> 'answers') as t(e)),
@@ -738,7 +746,7 @@ select tests.login('visitor');
 select is(tests.q(format('select public.my_revealed_answers(%L)', tests.id('qe'))) ->> 'state',
   '42501', 'Khách (anon) không gọi được my_revealed_answers');
 reset role;
-update public.quizzes set settings = settings || '{"showExplanationInExam":false}'
+update public.quizzes set settings = settings || '{"modes":["exam"],"showExplanationInExam":false}'
   where item_id = tests.id('qe');
 
 -- Quiz cho luyện tập: lượt thi đủ từng câu, có question_stats --------------------------------------
