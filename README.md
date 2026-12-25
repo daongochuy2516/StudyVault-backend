@@ -11,6 +11,7 @@ Repo này là submodule `backend/` của [StudyVault](https://github.com/daongoc
 | `supabase/migrations/` | `NNN_ten.sql`, chạy lần lượt lên prod bằng `npm run db -- migrate` |
 | `supabase/tests/` | pgTAP; `000_smoke` kiểm mọi bảng bật RLS, mọi hàm security definer có `search_path`, mọi view `security_invoker` |
 | `supabase/functions/` | Edge Functions (Deno), đưa lên VPS bằng `npm run functions:deploy` |
+| `supabase/schema.sql` | Toàn bộ schema trong một file, chỉ để đọc (không tự cập nhật; dựng database bằng `migrations/`) |
 | `supabase/selfhost/` | Lớp phủ Docker Compose, edge-gw (Envoy), script sao lưu |
 | `supabase/seed.sql`, `config.jsonc` | Dữ liệu mẫu và cấu hình cho Supabase local (CI, e2e của frontend) |
 | `workers/` | Worker Cloudflare `files` (R2) và `sandbox` (trang HTML), mỗi cái có `package.json` riêng |
