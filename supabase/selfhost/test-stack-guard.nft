@@ -1,0 +1,22 @@
+# Chặn các cổng của stack test Supabase CLI (54320-54329) từ ngoài máy.
+# CLI mở cổng trên 0.0.0.0 và [::] với mật khẩu mặc định ai cũng biết; chỉ được vào qua localhost (đường hầm SSH).
+#
+# - Bảng riêng, không đụng bảng của Docker, Tailscale, ufw.
+# - Hook prerouting, priority raw: chạy TRƯỚC DNAT của Docker nên khớp đúng cổng ngoài. Trong DOCKER-USER
+#   thì --dport đã là cổng trong container (8000, 5432), và kết nối IPv6 vào docker-proxy không đi qua đó.
+# - Chỉ chặn gói mở kết nối (SYN). Chặn mọi gói thì hỏng cả kết nối đi ra của máy khi cổng nguồn ngẫu nhiên
+#   rơi vào dải này (gói trả lời có cổng đích 54320-54329).
+# - Chỉ cho lo và bridge của Docker; card mạng mới (IP riêng, VPN) mặc định bị chặn.
+#
+# Nạp lúc khởi động bằng studyvault-test-guard.service. Nạp lại nhiều lần vẫn an toàn.
+
+table inet studyvault_test_guard {}
+delete table inet studyvault_test_guard
+
+table inet studyvault_test_guard {
+  chain prerouting {
+    type filter hook prerouting priority raw; policy accept;
+    iifname { "lo", "docker0", "br-*" } accept
+    tcp dport 54320-54329 tcp flags & (syn | ack) == syn counter drop
+  }
+}

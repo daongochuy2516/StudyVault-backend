@@ -1,0 +1,17 @@
+[Unit]
+Description=StudyVault: chan cong stack test Supabase CLI (54320-54329) tu ngoai may
+DefaultDependencies=no
+After=local-fs.target
+Before=network-pre.target docker.service tailscaled.service
+Wants=network-pre.target
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /home/ubuntu/workspace/studyvault/test-stack-guard.nft
+ExecStop=/usr/sbin/nft delete table inet studyvault_test_guard
+
+[Install]
+WantedBy=multi-user.target

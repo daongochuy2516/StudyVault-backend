@@ -236,6 +236,22 @@ sudo crontab -e
 
 Bản sao lưu **không** chứa `.env` và `backup-r2.key`: giữ một bản của cả hai ở nơi khác.
 
+### 1.9 Chặn cổng của stack test (chỉ khi chạy Supabase CLI trên cùng VPS)
+
+`npx supabase start` mở cổng 54320–54329 trên `0.0.0.0` và `[::]` với mật khẩu mặc định ai cũng biết, và đặt container tự bật lại sau khi reboot. Cài lớp chặn **trước** khi chạy nó: chép [`selfhost/test-stack-guard.nft`](selfhost/test-stack-guard.nft) và [`selfhost/studyvault-test-guard.service`](selfhost/studyvault-test-guard.service) vào `~/workspace/studyvault/`, rồi:
+
+```bash
+cd ~/workspace/studyvault
+sudo install -o root -g root -m 644 studyvault-test-guard.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now studyvault-test-guard
+sudo nft list table inet studyvault_test_guard   # phải có dòng "drop"
+```
+
+Từ đó chỉ vào được các cổng này qua đường hầm SSH (`ssh -N -L 54321:127.0.0.1:54321 …`). Kiểm từ máy khác lúc stack đang chạy: `curl --max-time 5 http://<ip>:54321/auth/v1/health` phải hết giờ.
+
+- Đừng thay bằng `iptables -I DOCKER-USER … --dport 54321`: ở đó cổng đích đã bị Docker đổi thành cổng trong container nên rule không khớp; kết nối IPv6 vào `docker-proxy` không đi qua chuỗi này; và Tailscale cho qua mọi thứ từ `tailscale0` trước khi tới đó. Đừng cài `iptables-persistent`: nó gỡ `ufw`.
+- Dùng xong thì tắt: `npx supabase stop` trong thư mục của stack (giữ dữ liệu trong volume).
+
 ## 2. Chạy migration
 
 Từ máy dev (cần `SUPABASE_SSH` trong `.env.local`, mục 6), Claude hoặc người cài chạy (D-27):
