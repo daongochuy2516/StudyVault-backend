@@ -48,10 +48,10 @@ create function tests.names(p jsonb) returns text[] language sql stable as $$
 $$;
 grant execute on all functions in schema tests to anon, authenticated;
 
--- A công khai (q1 chỉ thi, q2 cả hai); M chỉ thành viên (q3).
+-- A công khai (q1 chỉ thi, q2 cả hai); M riêng tư, chỉ thành viên (q3).
 insert into public.spaces (id, slug, title, visibility, status, owner_id) values
   (tests.id('A'), 'eh-a', 'Không gian A', 'public', 'published', tests.id('owner')),
-  (tests.id('M'), 'eh-m', 'Không gian M', 'members', 'published', tests.id('owner'));
+  (tests.id('M'), 'eh-m', 'Không gian M', 'private', 'published', tests.id('owner'));
 insert into public.space_members (space_id, user_id) values (tests.id('M'), tests.id('member'));
 insert into public.items (id, space_id, type, slug, title, status) values
   (tests.id('q1'), tests.id('A'), 'quiz', 'eh-q1', 'Đề một', 'published'),
