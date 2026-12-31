@@ -3,10 +3,10 @@
 -- Làm gì:     bảng user_wallpapers (tối đa 5 ảnh mỗi tài khoản: 5 ô đánh số, unique (user_id, slot))
 --             và wallpaper_prefs (ảnh đang dùng, độ phủ, độ mờ). File nằm trên R2, mỗi ô một key cố
 --             định nên một tài khoản không bao giờ chiếm quá 5 file. RPC my_wallpapers,
---             add_wallpaper, remove_wallpaper, set_wallpaper_prefs (đều trả trạng thái mới) và ba hàm
---             quyền file cho Edge Function `files` (vùng `wallpaper`). Riêng tư: chỉ chính chủ đọc,
---             admin không xem được. Khách không có gì ở đây (ảnh nằm trong localStorage).
--- Chạy trước: 002_accounts (is_account, is_admin), 004_files (path_uuid).
+--             add_wallpaper, remove_wallpaper, set_wallpaper_prefs (đều trả trạng thái mới) và hai hàm
+--             quyền file cho Edge Function `files` (vùng `wallpaper`). Riêng tư: chỉ chính chủ đọc và
+--             xoá, admin cũng không; xoá tài khoản thì Edge Function `admin-users` dọn file. Khách không có gì ở đây (ảnh nằm trong localStorage).
+-- Chạy trước: 002_accounts (is_account), 004_files (path_uuid).
 -- Chạy lại:   an toàn.
 -- Tương thích ngược (D-19): chỉ thêm mới.
 --
@@ -244,21 +244,6 @@ as $$
     where w.user_id = auth.uid() and w.slot::text = split_part(p_path, '/', 2));
 $$;
 
--- Chính chủ, hoặc admin dọn file của tài khoản đã bị xoá (còn tài khoản thì admin không đụng được).
-create or replace function public.can_delete_wallpaper(p_path text)
-returns boolean
-language sql
-stable
-security definer
-set search_path = ''
-as $$
-  select public.can_read_wallpaper(p_path) or (
-    public.is_admin()
-    and public.wallpaper_path_owner(p_path) is not null
-    and not exists (
-      select 1 from public.profiles p where p.id = public.wallpaper_path_owner(p_path)));
-$$;
-
 -- Quyền gọi ---------------------------------------------------------------------------
 
 revoke all on function public.wallpaper_require_account() from public, anon, authenticated;
@@ -270,7 +255,6 @@ revoke all on function public.remove_wallpaper(uuid) from public, anon, authenti
 revoke all on function public.set_wallpaper_prefs(uuid, int, int) from public, anon, authenticated;
 revoke all on function public.can_read_wallpaper(text) from public, anon, authenticated;
 revoke all on function public.can_write_wallpaper(text) from public, anon, authenticated;
-revoke all on function public.can_delete_wallpaper(text) from public, anon, authenticated;
 
 grant execute on function public.my_wallpapers() to authenticated;
 grant execute on function public.add_wallpaper(int, text, int) to authenticated;
@@ -278,7 +262,6 @@ grant execute on function public.remove_wallpaper(uuid) to authenticated;
 grant execute on function public.set_wallpaper_prefs(uuid, int, int) to authenticated;
 grant execute on function public.can_read_wallpaper(text) to authenticated;
 grant execute on function public.can_write_wallpaper(text) to authenticated;
-grant execute on function public.can_delete_wallpaper(text) to authenticated;
 
 notify pgrst, 'reload schema';
 

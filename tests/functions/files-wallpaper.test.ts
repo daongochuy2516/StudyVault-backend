@@ -143,7 +143,7 @@ describe('files, vùng wallpaper', () => {
     expect(await rejected(upload({ size: 3 * 1024 * 1024 + 1 }))).toMatchObject({ status: 413 });
   });
 
-  it('delete: hỏi can_delete_wallpaper rồi xoá đúng key', async () => {
+  it('delete: hỏi can_read_wallpaper (chính chủ) rồi xoá đúng key', async () => {
     const body = { action: 'delete', area: 'wallpaper', paths: [MINE] };
     expect(await rejected(body)).toMatchObject({ status: 403 });
     expect(h.state.fetched).toEqual([]);
@@ -152,7 +152,7 @@ describe('files, vùng wallpaper', () => {
     expect(h.state.fetched).toEqual([
       ['DELETE', `https://r2.test/bucket/studyvault/content/_wallpapers/${MINE}`],
     ]);
-    expect(h.state.rpcCalls.every(([fn]) => fn === 'can_delete_wallpaper')).toBe(true);
+    expect(h.state.rpcCalls.every(([fn]) => fn === 'can_read_wallpaper')).toBe(true);
   });
 
   it('copy: không nhận vùng wallpaper', async () => {

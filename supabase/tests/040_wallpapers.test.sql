@@ -1,6 +1,6 @@
 -- P6-47: hình nền của tài khoản (040_wallpapers, D-78). Tối đa 5 ô mỗi người, chỉ chính chủ đọc (admin
 -- cũng không), khách / phiên ẩn danh / tài khoản bị khoá không dùng được, không ghi thẳng vào bảng;
--- quyền file theo đường dẫn {user_id}/{1..5}; xoá tài khoản là xoá theo và admin dọn được file mồ côi.
+-- quyền file theo đường dẫn {user_id}/{1..5}; xoá tài khoản là xoá theo.
 begin;
 
 create extension if not exists pgtap with schema extensions;
@@ -153,7 +153,6 @@ select is((select count(*)::int from public.user_wallpapers), 0, 'Người khác
 select is((select count(*)::int from public.wallpaper_prefs), 0, 'Người khác không thấy cài đặt');
 select ok(not public.can_read_wallpaper(tests.path('a', '1')), 'Người khác không đọc được file');
 select ok(not public.can_write_wallpaper(tests.path('a', '1')), 'Người khác không ghi được file');
-select ok(not public.can_delete_wallpaper(tests.path('a', '1')), 'Người khác không xoá được file');
 select is(tests.reason(format('select public.set_wallpaper_prefs(%L, 75, 0)',
                               (select s ->> 'active_id' from st))), 'not_found:',
           'Không dùng được ảnh của người khác');
@@ -163,9 +162,7 @@ select is(tests.reason(format('select public.remove_wallpaper(%L)',
 
 select tests.act('admin');
 select is((select count(*)::int from public.user_wallpapers), 0, 'Admin không thấy ảnh của thành viên');
-select ok(not public.can_read_wallpaper(tests.path('a', '1')), 'Admin không đọc được file');
-select ok(not public.can_delete_wallpaper(tests.path('a', '1')),
-          'Admin không xoá được file của tài khoản còn đó');
+select ok(not public.can_read_wallpaper(tests.path('a', '1')), 'Admin không đọc, không xoá được file');
 
 -- Đường dẫn sai dạng -------------------------------------------------------------------------
 
@@ -205,10 +202,6 @@ select set_config('request.jwt.claims', '', true);
 delete from auth.users where id = (select id from tests.who where name = 'a');
 select is((select count(*)::int from public.user_wallpapers), 0, 'Xoá tài khoản: xoá ảnh theo');
 select is((select count(*)::int from public.wallpaper_prefs), 0, 'Xoá tài khoản: xoá cài đặt theo');
-
-select tests.act('admin');
-select ok(public.can_delete_wallpaper(tests.path('a', '1')), 'Admin dọn được file của tài khoản đã xoá');
-select ok(not public.can_delete_wallpaper('khong-phai-uuid/1'), 'Admin: đường dẫn sai dạng vẫn bị chặn');
 
 select * from finish();
 rollback;

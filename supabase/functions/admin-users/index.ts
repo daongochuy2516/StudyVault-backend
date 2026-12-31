@@ -27,6 +27,7 @@ import {
   serve,
   serviceClient,
 } from '../_shared/http.ts';
+import { r2Client } from '../_shared/r2.ts';
 
 const ROLES = ['member', 'editor', 'admin'] as const;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -152,6 +153,27 @@ async function auditAccount(
 ) {
   const { error } = await svc.rpc('audit_account_event', { p_user: uid, p_event: event });
   if (error) console.warn('[admin-users] audit_account_event', error.message);
+}
+
+/** Xoá file hình nền của tài khoản vừa bị xoá: 5 key cố định (040, D-78; khớp vùng `wallpaper` của
+ *  function files). Lỗi ở đây không làm hỏng thao tác đã xong, chỉ để lại tối đa 5 file mồ côi. */
+async function deleteWallpaperFiles(uid: string) {
+  const env = (k: string) => Deno.env.get(k) ?? '';
+  const [endpoint, bucket, prefix] = [env('R2_ENDPOINT'), env('R2_BUCKET'), env('R2_PREFIX')];
+  if (!endpoint || !bucket || !prefix) return;
+  try {
+    const client = r2Client(env('R2_ACCESS_KEY_ID'), env('R2_SECRET_ACCESS_KEY'));
+    const base = `${endpoint}/${bucket}/${prefix}content/_wallpapers/${uid.toLowerCase()}`;
+    await Promise.all(
+      [1, 2, 3, 4, 5].map(async (slot) => {
+        const res = await client.fetch(`${base}/${slot}`, { method: 'DELETE' });
+        await res.body?.cancel();
+        if (!res.ok && res.status !== 404) throw new Error(`R2 ${res.status}`);
+      }),
+    );
+  } catch (e) {
+    console.warn('[admin-users] deleteWallpaperFiles', e instanceof Error ? e.message : e);
+  }
 }
 
 /** Tài khoản đã xác nhận email chưa (đọc trước khi sửa, để nhật ký chỉ ghi khi thật sự đổi). */
@@ -368,6 +390,7 @@ serve('admin-users', async (req) => {
         });
         if (e3) console.warn('[admin-users] audit_attribute_account_delete', e3.message);
       }
+      await deleteWallpaperFiles(uid);
       return json(req, { ok: true });
     }
 

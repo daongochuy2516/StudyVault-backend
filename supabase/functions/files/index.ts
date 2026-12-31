@@ -48,7 +48,8 @@ const AREAS = {
     maxSize: 3 * MiB,
     types: ['image/webp', 'image/jpeg'],
     canWrite: 'can_write_wallpaper',
-    canDelete: 'can_delete_wallpaper',
+    // Chỉ chính chủ; file của tài khoản bị xoá do Edge Function admin-users dọn.
+    canDelete: 'can_read_wallpaper',
   },
 } as const;
 type Area = keyof typeof AREAS;

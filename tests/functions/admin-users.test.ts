@@ -27,6 +27,8 @@ const h = vi.hoisted(() => {
     tables: {} as Record<string, Record<string, unknown> | null>,
     isAdmin: true,
     listUsersError: null as { message: string } | null,
+    r2: [] as string[],
+    r2Down: false,
     linkProperties: {} as Record<string, unknown>,
     calls: {
       resetPasswordForEmail: [] as unknown[][],
@@ -112,6 +114,16 @@ vi.mock('../../supabase/functions/_shared/http.ts', () => ({
   },
 }));
 
+vi.mock('../../supabase/functions/_shared/r2.ts', () => ({
+  r2Client: () => ({
+    fetch: async (url: string, init: { method: string }) => {
+      if (h.state.r2Down) throw new Error('R2 không trả lời');
+      h.state.r2.push(`${init.method} ${url}`);
+      return new Response(null, { status: 204 });
+    },
+  }),
+}));
+
 const FUNCTION_PATH = '../../supabase/functions/admin-users/index.ts';
 const SITE = 'https://site.example';
 let call: Handler;
@@ -120,7 +132,14 @@ let fn: { appConfirmLink: (base: string, properties: unknown, to: string) => str
 beforeAll(async () => {
   vi.stubGlobal('Deno', {
     env: {
-      get: (k: string) => ({ SMTP_CONFIGURED: 'true', STUDYVAULT_SITE_URL: SITE })[k],
+      get: (k: string) =>
+        ({
+          SMTP_CONFIGURED: 'true',
+          STUDYVAULT_SITE_URL: SITE,
+          R2_ENDPOINT: 'https://r2.test',
+          R2_BUCKET: 'bucket',
+          R2_PREFIX: 'studyvault/',
+        })[k],
     },
   });
   fn = (await import(/* @vite-ignore */ FUNCTION_PATH)) as typeof fn;
@@ -133,6 +152,8 @@ beforeEach(() => {
   h.state.tables = {};
   h.state.isAdmin = true;
   h.state.listUsersError = null;
+  h.state.r2 = [];
+  h.state.r2Down = false;
   h.state.linkProperties = {
     action_link: 'https://api.test/auth/v1/verify?token=abc123def456&type=recovery',
     hashed_token: 'abc123def456',
@@ -446,6 +467,28 @@ describe('admin-users: ghi đúng admin vào nhật ký (017_audit, D-43)', () =
     expect(h.state.calls.serviceHeaders).toEqual([undefined]);
     expect(h.state.calls.deleteUser).toEqual([TARGET]);
     expect(h.state.calls.rpc).toEqual([]);
+  });
+});
+
+describe('admin-users: xoá tài khoản thì dọn file hình nền (040, D-78)', () => {
+  const TARGET = '99999999-8888-4777-8666-555555555555';
+
+  it('xoá đúng 5 key của tài khoản đó', async () => {
+    h.state.tables.profiles = { role: 'member', disabled: false };
+    await call({ body: { action: 'delete', id: TARGET } });
+    expect(h.state.r2).toEqual(
+      [1, 2, 3, 4, 5].map(
+        (n) => `DELETE https://r2.test/bucket/studyvault/content/_wallpapers/${TARGET}/${n}`,
+      ),
+    );
+  });
+
+  it('R2 lỗi thì tài khoản vẫn xoá xong', async () => {
+    h.state.tables.profiles = { role: 'member', disabled: false };
+    h.state.r2Down = true;
+    const res = await call({ body: { action: 'delete', id: TARGET } });
+    expect(res.body).toEqual({ ok: true });
+    expect(h.state.calls.deleteUser).toEqual([TARGET]);
   });
 });
 
