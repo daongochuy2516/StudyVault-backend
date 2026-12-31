@@ -116,7 +116,9 @@ vi.mock('../../supabase/functions/_shared/http.ts', () => ({
 
 vi.mock('../../supabase/functions/_shared/r2.ts', () => ({
   r2Client: () => ({
-    fetch: async (url: string, init: { method: string }) => {
+    fetch: async (url: string, init: { method: string; signal?: AbortSignal }) => {
+      // Có hạn giờ: R2 treo không được giữ lệnh xoá tài khoản.
+      if (!init.signal) throw new Error('thiếu signal');
       if (h.state.r2Down) throw new Error('R2 không trả lời');
       h.state.r2.push(`${init.method} ${url}`);
       return new Response(null, { status: 204 });

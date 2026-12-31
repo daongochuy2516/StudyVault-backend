@@ -156,7 +156,8 @@ async function auditAccount(
 }
 
 /** Xoá file hình nền của tài khoản vừa bị xoá: 5 key cố định (040, D-78; khớp vùng `wallpaper` của
- *  function files). Lỗi ở đây không làm hỏng thao tác đã xong, chỉ để lại tối đa 5 file mồ côi. */
+ *  function files). Lỗi ở đây không làm hỏng thao tác đã xong, chỉ để lại tối đa 5 file mồ côi; R2
+ *  treo hay lỗi liên tục (aws4fetch tự thử lại) thì thôi sau 5 giây, admin không phải đợi. */
 async function deleteWallpaperFiles(uid: string) {
   const env = (k: string) => Deno.env.get(k) ?? '';
   const [endpoint, bucket, prefix] = [env('R2_ENDPOINT'), env('R2_BUCKET'), env('R2_PREFIX')];
@@ -164,9 +165,10 @@ async function deleteWallpaperFiles(uid: string) {
   try {
     const client = r2Client(env('R2_ACCESS_KEY_ID'), env('R2_SECRET_ACCESS_KEY'));
     const base = `${endpoint}/${bucket}/${prefix}content/_wallpapers/${uid.toLowerCase()}`;
+    const signal = AbortSignal.timeout(5000);
     await Promise.all(
       [1, 2, 3, 4, 5].map(async (slot) => {
-        const res = await client.fetch(`${base}/${slot}`, { method: 'DELETE' });
+        const res = await client.fetch(`${base}/${slot}`, { method: 'DELETE', signal });
         await res.body?.cancel();
         if (!res.ok && res.status !== 404) throw new Error(`R2 ${res.status}`);
       }),
