@@ -308,6 +308,7 @@ Lệnh chạy bằng role `postgres` (giống SQL Editor của bản cloud và C
 | [`035_exam_paper_on_start.sql`](migrations/035_exam_paper_on_start.sql) | Giấu đề quiz chỉ thi, bước 1/2 (D-74), chỉ thêm đường mới: `get_quiz_content` chế độ `setup`, `start_exam` với `paper: true` trả đề của phiên, `get_exam_paper`, `readable_exam_assets` mở ảnh đề + PDF theo phiên | 6 |
 | [`036_exam_paper_lock.sql`](migrations/036_exam_paper_lock.sql) | Giấu đề quiz chỉ thi, bước 2/2 (D-74): đóng đường cũ với người không sửa được (`get_quiz_content` `questions`, `get_quiz`, đọc thẳng `questions` / `quiz_sections` / `item_files`, ảnh đề và đề PDF khi chưa có phiên thi). **Chỉ chạy khi frontend dùng `setup` đã lên prod** | 6 |
 | [`037_exam_history.sql`](migrations/037_exam_history.sql) | Xem lại bài đã nộp (D-75): `my_exam_history(p_quiz_id, p_limit)` liệt kê bài thi đã nộp của tài khoản (một quiz hoặc mọi quiz), chỉ có điểm và mã phiên | 6 |
+| [`040_wallpapers.sql`](migrations/040_wallpapers.sql) | Hình nền riêng của tài khoản (P6-47, D-78): bảng `user_wallpapers` (5 ô mỗi tài khoản) và `wallpaper_prefs`, chỉ chính chủ đọc; RPC `my_wallpapers`, `add_wallpaper`, `remove_wallpaper`, `set_wallpaper_prefs`; quyền file `can_read_wallpaper` / `can_write_wallpaper` / `can_delete_wallpaper` cho Edge Function `files`. Số 038, 039 để dành cho phase Thi thật đang tạm gác | 6 |
 
 Kiểm tra đã chạy tới đâu: `npm run db -- status`, hoặc `select * from public.app_migrations order by id;`.
 

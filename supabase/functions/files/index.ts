@@ -6,8 +6,10 @@
 // POST { action: 'sign-download', paths: string[], download?: string,
 //        exam?: { session_id: uuid, secret?: 64 hex } }   exam (024): ký thêm ảnh lời giải mà phiên
 //   thi đã nộp mở được (readable_exam_assets, cùng JWT người gọi); không có exam thì như cũ.
-// POST { action: 'sign-upload', area: 'content' | 'public', path, contentType, size }
-// POST { action: 'delete', area: 'content' | 'public', paths: string[] }
+// POST { action: 'sign-download', area: 'wallpaper', paths: string[] }   hình nền của chính người gọi
+//   (040, D-78), tối đa 5 đường dẫn {user_id}/{1..5}
+// POST { action: 'sign-upload', area: 'content' | 'public' | 'wallpaper', path, contentType, size }
+// POST { action: 'delete', area: 'content' | 'public' | 'wallpaper', paths: string[] }
 // POST { action: 'copy', area: 'content' | 'public', pairs: { from, to }[] }   (nhân bản, D-44)
 // POST { action: 'health' }   chỉ admin: liệt kê một object dưới R2_PREFIX → { ok, latencyMs }
 //   (trang /admin/status, P6-23, D-47)
@@ -24,6 +26,7 @@ const MiB = 1024 * 1024;
 const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif'];
 const AREAS = {
   content: {
+    folder: 'content',
     maxSize: 50 * MiB,
     types: ['application/pdf', 'text/html', 'text/markdown', ...IMAGE_TYPES],
     canWrite: 'can_write_content_object',
@@ -31,10 +34,21 @@ const AREAS = {
     canDelete: 'can_delete_content_object',
   },
   public: {
+    folder: 'public',
     maxSize: 5 * MiB,
     types: IMAGE_TYPES,
     canWrite: 'can_write_public_media',
     canDelete: 'can_write_public_media',
+  },
+  // Hình nền của tài khoản (040, D-78): riêng tư, mỗi người 5 key cố định. Nằm dưới content/ để Worker
+  // stvfiles chuyển tiếp như file riêng tư khác; các hàm quyền của vùng content không nhận đường dẫn
+  // này (đoạn đầu không phải uuid).
+  wallpaper: {
+    folder: 'content/_wallpapers',
+    maxSize: 3 * MiB,
+    types: ['image/webp', 'image/jpeg'],
+    canWrite: 'can_write_wallpaper',
+    canDelete: 'can_delete_wallpaper',
   },
 } as const;
 type Area = keyof typeof AREAS;
@@ -48,7 +62,7 @@ function validPath(p: unknown): p is string {
 }
 
 function area(v: unknown): Area {
-  if (v === 'content' || v === 'public') return v;
+  if (v === 'content' || v === 'public' || v === 'wallpaper') return v;
   throw new HttpError(400, 'invalid_area');
 }
 
@@ -131,7 +145,7 @@ function r2() {
 }
 
 const objectUrl = (a: Area, path: string) =>
-  `${env('R2_ENDPOINT')}/${env('R2_BUCKET')}/${env('R2_PREFIX')}${a}/${path}`;
+  `${env('R2_ENDPOINT')}/${env('R2_BUCKET')}/${env('R2_PREFIX')}${AREAS[a].folder}/${path}`;
 
 /** Ký URL rồi đổi host R2 thành Worker stvfiles (đường dẫn và query giữ nguyên). */
 async function presign(
@@ -160,7 +174,7 @@ async function presign(
     aws: { signQuery: true, allHeaders: Object.keys(headers).length > 0 },
   });
   const s = new URL(signed.url);
-  return `${env('FILES_BASE_URL')}/o/${env('R2_PREFIX')}${a}/${path}${s.search}`;
+  return `${env('FILES_BASE_URL')}/o/${env('R2_PREFIX')}${AREAS[a].folder}/${path}${s.search}`;
 }
 
 async function rpcBool(db: ReturnType<typeof callerClient>, fn: string, path: string) {
@@ -175,6 +189,14 @@ serve('files', async (req) => {
 
   switch (body.action) {
     case 'sign-download': {
+      if (body.area === 'wallpaper') {
+        const urls: Record<string, string> = {};
+        for (const p of paths(body.paths, 5)) {
+          if (await rpcBool(db, 'can_read_wallpaper', p))
+            urls[p] = await presign('wallpaper', p, 'GET', 3600);
+        }
+        return json(req, { urls, expiresIn: 3600 });
+      }
       const list = paths(body.paths, 200);
       const exam = examContext(body.exam);
       const { data, error } = await db.rpc('readable_content_objects', { p_paths: list });
@@ -246,6 +268,7 @@ serve('files', async (req) => {
     // từng cặp, không dừng ở cặp lỗi: client giữ cặp lỗi để chép lại.
     case 'copy': {
       const a = area(body.area);
+      if (a === 'wallpaper') throw new HttpError(400, 'invalid_area');
       const list = copyPairs(body.pairs, 200);
       const froms = [...new Set(list.map((p) => p.from))];
       let readable: Set<string>;
